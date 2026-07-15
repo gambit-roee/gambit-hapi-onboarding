@@ -1,0 +1,233 @@
+// The shared Action Layer (plan/notes.md Architecture #1). Both the UI components and the
+// chat controller call these functions — never the API client directly — so validation,
+// guardrails, and event dispatch exist in exactly one place.
+
+import type { Dispatch } from 'react'
+import { ApiError, bballGmClient } from '../services/bballGmClient'
+import * as templates from '../chat/templates'
+import type {
+  ContractTier,
+  DraftPick,
+  Player,
+  Team,
+  TradeDraft,
+  TradeValidationRequest,
+} from '../types/domain'
+import type { ActionSource, AppEvent, PendingSignAction, TradeAssetRef } from '../state/types'
+
+type AppDispatch = Dispatch<AppEvent>
+
+function reportError(dispatch: AppDispatch, err: unknown): void {
+  const normalized =
+    err instanceof ApiError
+      ? { code: err.code, message: err.message, details: err.details }
+      : { code: 'unexpected', message: err instanceof Error ? err.message : String(err), details: null }
+  const { text, details } = templates.apiError(normalized)
+  dispatch({ type: 'BOT_MESSAGE', text, details, isError: true })
+}
+
+export async function loadInitialData(dispatch: AppDispatch): Promise<void> {
+  try {
+    const [teams, players, salaryCap, draftPicks] = await Promise.all([
+      bballGmClient.getTeams(),
+      bballGmClient.getPlayers(),
+      bballGmClient.getSalaryCap(),
+      bballGmClient.getDraftPicks(),
+    ])
+    dispatch({ type: 'INIT_DATA_LOADED', teams, players, salaryCap, draftPicks })
+  } catch (err) {
+    dispatch({
+      type: 'INIT_FAILED',
+      message: err instanceof ApiError ? err.message : 'Failed to load league data.',
+    })
+  }
+}
+
+export function selectTeam(dispatch: AppDispatch, team: Team, source: ActionSource): void {
+  dispatch({ type: 'TEAM_SELECTED', teamId: team.id, teamLabel: templates.teamLabel(team), source })
+}
+
+// --- Signing (the one write action against the API — guarded by a confirmation card) ---
+
+// Does NOT execute the signing. It resolves real numbers and creates a pending card;
+// only an explicit UI confirmation click runs confirmPendingSign.
+export function requestSignPlayer(
+  dispatch: AppDispatch,
+  player: Player,
+  tier: ContractTier,
+  source: ActionSource,
+): void {
+  const pending: PendingSignAction = {
+    kind: 'sign_player',
+    playerId: player.id,
+    playerName: player.name,
+    teamName: player.teamName,
+    tierLabel: tier.label,
+    years: tier.maxYears,
+    firstYearSalary: tier.firstYearSalary,
+    snapshot: { signingStatus: player.signingStatus, teamId: player.teamId },
+  }
+  dispatch({ type: 'PENDING_SIGN_CREATED', pending, source })
+}
+
+export async function confirmPendingSign(
+  dispatch: AppDispatch,
+  pending: PendingSignAction,
+  source: ActionSource,
+): Promise<void> {
+  try {
+    // Re-fetch before executing: if the player's situation changed while the card was
+    // open, cancel and require a fresh request (plan/notes.md Architecture #6, step 4).
+    const current = await bballGmClient.getPlayer(pending.playerId)
+    if (
+      current.signingStatus !== pending.snapshot.signingStatus ||
+      current.teamId !== pending.snapshot.teamId
+    ) {
+      dispatch({
+        type: 'PENDING_SIGN_CANCELLED',
+        pending,
+        reason: 'state_changed',
+        explanation:
+          current.signingStatus === 'active'
+            ? `they are now under contract with the ${current.teamName}.`
+            : 'their team or status changed since the request.',
+        source,
+      })
+      return
+    }
+    await bballGmClient.signPlayer(pending.playerId, {
+      years: pending.years,
+      firstYearSalary: pending.firstYearSalary,
+    })
+    const [refreshedPlayers, refreshedTeams] = await Promise.all([
+      bballGmClient.getPlayers(),
+      bballGmClient.getTeams(),
+    ])
+    dispatch({ type: 'PLAYER_SIGNED', pending, refreshedPlayers, refreshedTeams, source })
+  } catch (err) {
+    dispatch({ type: 'PENDING_SIGN_CANCELLED', pending, reason: 'user', source })
+    reportError(dispatch, err)
+  }
+}
+
+export function cancelPendingSign(
+  dispatch: AppDispatch,
+  pending: PendingSignAction,
+  source: ActionSource,
+): void {
+  dispatch({ type: 'PENDING_SIGN_CANCELLED', pending, reason: 'user', source })
+}
+
+export async function fetchContractOptions(dispatch: AppDispatch, player: Player) {
+  try {
+    return await bballGmClient.getContractOptions(player.id)
+  } catch (err) {
+    reportError(dispatch, err)
+    return null
+  }
+}
+
+// --- Trade building (local state; legality always comes from /trades/validate) ---
+
+export function startTrade(dispatch: AppDispatch, teamA: Team, teamB: Team, source: ActionSource): void {
+  dispatch({
+    type: 'TRADE_STARTED',
+    teamA: { id: teamA.id, label: templates.teamLabel(teamA) },
+    teamB: { id: teamB.id, label: templates.teamLabel(teamB) },
+    source,
+  })
+}
+
+export function addPlayerToTrade(
+  dispatch: AppDispatch,
+  player: Player,
+  fromTeam: Team,
+  toTeam: Team,
+  source: ActionSource,
+): void {
+  const asset: TradeAssetRef = {
+    type: 'player',
+    id: player.id,
+    label: `${player.name} (${templates.fmtMoney(player.salary)}/yr)`,
+  }
+  dispatch({
+    type: 'TRADE_ASSET_ADDED',
+    fromTeamId: fromTeam.id,
+    fromTeamLabel: templates.teamLabel(fromTeam),
+    toTeamLabel: templates.teamLabel(toTeam),
+    asset,
+    source,
+  })
+}
+
+export function addPickToTrade(
+  dispatch: AppDispatch,
+  pick: DraftPick,
+  fromTeam: Team,
+  toTeam: Team,
+  source: ActionSource,
+): void {
+  const asset: TradeAssetRef = {
+    type: 'pick',
+    id: pick.id,
+    label: `${pick.currentTeamName} ${templates.pickLabel(pick)}`,
+  }
+  dispatch({
+    type: 'TRADE_ASSET_ADDED',
+    fromTeamId: fromTeam.id,
+    fromTeamLabel: templates.teamLabel(fromTeam),
+    toTeamLabel: templates.teamLabel(toTeam),
+    asset,
+    source,
+  })
+}
+
+export function removeAssetFromTrade(
+  dispatch: AppDispatch,
+  fromTeamId: number,
+  asset: TradeAssetRef,
+  source: ActionSource,
+): void {
+  dispatch({ type: 'TRADE_ASSET_REMOVED', fromTeamId, asset, source })
+}
+
+export function clearTrade(dispatch: AppDispatch, source: ActionSource): void {
+  dispatch({ type: 'TRADE_CLEARED', source })
+}
+
+export function tradeDraftToRequest(draft: TradeDraft): TradeValidationRequest {
+  const [a, b] = draft.sides
+  return {
+    teams: [
+      {
+        teamId: a.teamId,
+        sendingPlayerIds: a.playersOut,
+        receivingPlayerIds: b.playersOut,
+        sendingPickIds: a.picksOut,
+        receivingPickIds: b.picksOut,
+      },
+      {
+        teamId: b.teamId,
+        sendingPlayerIds: b.playersOut,
+        receivingPlayerIds: a.playersOut,
+        sendingPickIds: b.picksOut,
+        receivingPickIds: a.picksOut,
+      },
+    ],
+  }
+}
+
+// A POST, but read-only in effect — a pure legality check, so no confirmation card.
+// Trade rules live upstream only; we never re-implement CBA logic locally (decision #2).
+export async function validateTradeDraft(
+  dispatch: AppDispatch,
+  draft: TradeDraft,
+  source: ActionSource,
+): Promise<void> {
+  try {
+    const result = await bballGmClient.validateTrade(tradeDraftToRequest(draft))
+    dispatch({ type: 'TRADE_VALIDATED', result, source })
+  } catch (err) {
+    reportError(dispatch, err)
+  }
+}
