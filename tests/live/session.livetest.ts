@@ -3,8 +3,9 @@
 // reducer → narrator, asserting readable output and correct state at every step.
 
 import { describe, expect, it } from 'vitest'
-import { loadInitialData } from '../../src/actions/actionLayer'
+import { confirmPendingCommit, loadInitialData } from '../../src/actions/actionLayer'
 import { handleUserMessage } from '../../src/chat/controller'
+import { COMMITTED_TRADES_KEY } from '../../src/services/siteBridge'
 import { appReducer } from '../../src/state/appReducer'
 import { initialState, type AppEvent, type AppState } from '../../src/state/types'
 
@@ -49,6 +50,24 @@ describe('live end-to-end chat session', () => {
     expect(narration.kind).toBe('event')
     expect(narration.text).toMatch(/This trade is (legal|NOT legal)\./)
     expect(narration.text).not.toContain('{')
+
+    // If the CBA engine approved this trade, walk the commit flow end-to-end: the
+    // confirmation card, then the write into the site's own localStorage schema.
+    if (state.tradeDraft!.lastValidation!.isValid) {
+      await send('commit the trade')
+      expect(state.pendingAction).toMatchObject({ kind: 'commit_trade' })
+      const pending = state.pendingAction
+      if (pending?.kind === 'commit_trade') {
+        confirmPendingCommit(dispatch, pending, state.tradeDraft, state.basePlayers, state.teams, 'ui')
+      }
+      expect(state.tradeDraft).toBeNull()
+      const committed = JSON.parse(localStorage.getItem(COMMITTED_TRADES_KEY)!)
+      expect(committed.playerTeam[String(bosPlayer.id)]).toBe(lal.id)
+      expect(committed.playerTeam[String(lalPlayer.id)]).toBe(bos.id)
+      // The chat's league view now agrees with what the site will render.
+      const movedPlayer = state.players.find((p) => p.id === bosPlayer.id)!
+      expect(movedPlayer.teamId).toBe(lal.id)
+    }
 
     console.log('--- live session feed ---\n' + state.messages.map((m) => `[${m.kind}] ${m.text}`).join('\n'))
   })

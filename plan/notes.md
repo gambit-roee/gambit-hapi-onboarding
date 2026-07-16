@@ -1,5 +1,39 @@
 # Trade Machine Chatbot — Action Plan
 
+## 2026-07-16 Pivot: chat + the REAL site (supersedes the replica-UI presentation layer)
+
+The user's requirement: the chat must operate the actual bball-gm.com website with visible
+changes — not a replica of it. Frontend spike findings (site bundle, verified live):
+- The site's user-visible mutations are **client-side only**, in localStorage under versioned keys:
+  `nba-trade-machine:committed-trades:v1` (`{ playerTeam: {playerId→teamId}, pickTeam: {pickId→teamId} }`),
+  `nba-trade-machine:signed-fas:v2` (`[{ playerId, playerName, originalTeamId, signingTeamId,
+  salary, contractYears, contractType }]`), `nba-trade-machine:salary-overrides:v1`.
+- The site reads these keys **only at boot**; no `storage` listener, no postMessage API, no URL
+  state. It is iframe-able (no X-Frame-Options/CSP). SPA routes: `/`, `/teams`, `/players`,
+  `/salary-cap` (wouter). Built on Radix UI (relevant: DOM puppeteering was evaluated and
+  rejected — unknown/minified DOM, untestable offline).
+
+Resulting architecture (approved after trade-off discussion):
+- **Same-origin proxy**: the real site is served at our origin root (Vite dev proxy locally,
+  `vercel.json` rewrites in prod — still zero backend code); our app lives at `/app/`.
+- **Iframe + chat sidebar**: `SiteFrame` renders the site; chat writes commits/signings using the
+  site's own localStorage schemas (validate-first, fail-loud on mismatch — `siteBridge.ts`) and
+  reloads the iframe; a poller diffs localStorage to narrate actions done in the site's UI.
+- **TradeTray**: parent-side overlay showing the live draft (drafts don't exist on the site until
+  committed). Zero dependence on the site's DOM.
+- **Effective league view**: chat state keeps `basePlayers` (raw API) and `players` (base + site
+  localStorage overlay) so chat answers always agree with what the site displays.
+- New intent `commit_trade`, gated by the confirmation card and by a passing `/trades/validate`.
+- The replica components (Roster/TradeBuilder/SalaryCapView) were removed (git history keeps them).
+- **Upgrade path**: if the site team ships a `storage`-event listener or postMessage API (a
+  ~5-line change on their side — worth requesting), the bridge drops the reload and becomes
+  fully live-native. Schemas are reverse-engineered; an official frontend spec would firm them up.
+
+Everything below this section is the original plan; its API reference, NLU/guardrail/narration
+architecture, and decisions #1–#10 remain in force. Only the presentation layer changed.
+
+---
+
 ## API Reference (verified live, 2026-07-15)
 - Basketball GM style NBA trade machine. Public REST API, no auth needed for GET.
 - Base URL: `https://bball-gm.com/api`
