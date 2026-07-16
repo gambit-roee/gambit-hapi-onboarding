@@ -55,6 +55,14 @@ function resolveOrClarify<T>(
   return null
 }
 
+// After a view navigates the real site away from the trade builder, remind the user the
+// draft is safe (the builder rebuilds from the chat draft on the next trade action).
+function noteBuilderLeft(dispatch: Dispatch<AppEvent>, state: AppState, navigated: boolean): void {
+  if (navigated && state.tradeDraft) {
+    bot(dispatch, 'Note: the site left the trade builder — it rebuilds on your next trade action.')
+  }
+}
+
 function requireDraft(dispatch: Dispatch<AppEvent>, state: AppState): TradeDraft | null {
   if (state.tradeDraft) return state.tradeDraft
   bot(dispatch, 'There is no active trade. Start one first — e.g. "start a trade between the Celtics and the Lakers".')
@@ -364,19 +372,24 @@ async function processMessage(
       bot(dispatch, HELP_TEXT)
       return
 
-    case 'show_teams':
+    case 'show_teams': {
       bot(dispatch, templates.teamsList(state.teams))
+      noteBuilderLeft(dispatch, state, await actions.viewTeamsOnSite(dispatch))
       return
+    }
 
     case 'show_team': {
       const team = resolveOrClarify(dispatch, parsed.team, 'team', templates.teamLabel)
       if (!team) return
       actions.selectTeam(dispatch, team, 'chat') // syncs the main UI to the same team
-      bot(dispatch, templates.roster(team, state.players.filter((p) => p.teamId === team.id)))
+      const roster = state.players.filter((p) => p.teamId === team.id)
+      bot(dispatch, templates.roster(team, roster))
+      const probes = roster.slice(0, 3).map((p) => p.name)
+      noteBuilderLeft(dispatch, state, await actions.viewTeamOnSite(dispatch, team, probes))
       return
     }
 
-    case 'show_players':
+    case 'show_players': {
       if (parsed.freeAgentsOnly) {
         bot(dispatch, templates.freeAgents(state.players))
       } else {
@@ -386,24 +399,33 @@ async function processMessage(
             'Ask for a team\'s roster (e.g. "Boston roster") or "show free agents".',
         )
       }
-      return
-
-    case 'show_player': {
-      const player = resolveOrClarify(dispatch, parsed.player, 'player', (p) => p.name)
-      if (player) bot(dispatch, templates.playerCard(player))
+      noteBuilderLeft(dispatch, state, await actions.viewPlayersOnSite(dispatch, parsed.freeAgentsOnly))
       return
     }
 
-    case 'show_salary_cap':
+    case 'show_player': {
+      const player = resolveOrClarify(dispatch, parsed.player, 'player', (p) => p.name)
+      if (!player) return
+      bot(dispatch, templates.playerCard(player))
+      noteBuilderLeft(dispatch, state, await actions.viewPlayerOnSite(dispatch, player.name))
+      return
+    }
+
+    case 'show_salary_cap': {
       if (state.salaryCap) bot(dispatch, templates.salaryCap(state.salaryCap))
       else bot(dispatch, "The cap sheet hasn't loaded yet — try again in a moment.")
+      noteBuilderLeft(dispatch, state, await actions.viewSalaryCapOnSite(dispatch))
       return
+    }
 
     case 'show_contract_options': {
       const player = resolveOrClarify(dispatch, parsed.player, 'player', (p) => p.name)
       if (!player) return
       const options = await actions.fetchContractOptions(dispatch, player)
-      if (options) bot(dispatch, templates.contractOptions(options))
+      if (!options) return
+      bot(dispatch, templates.contractOptions(options))
+      // The site's player popup shows the live contract schedule too.
+      noteBuilderLeft(dispatch, state, await actions.viewPlayerOnSite(dispatch, player.name))
       return
     }
 
@@ -490,6 +512,12 @@ async function processMessage(
           pickNameLookup(state),
         ),
       )
+      // Also bring the real builder back on screen with this draft projected into it.
+      await actions.viewTradeOnSite(dispatch, draft, {
+        players: state.players,
+        draftPicks: state.draftPicks,
+        teams: state.teams,
+      })
       return
     }
 

@@ -17,7 +17,14 @@ import {
   commitViaSiteButton,
   draftToPlan,
   DriverError,
+  hasSiteWindow,
   markBuilderSynced,
+  showPlayerOnSite,
+  showPlayersOnSite,
+  showSalaryCapOnSite,
+  showTeamOnSite,
+  showTeamsOnSite,
+  syncBuilder,
 } from '../services/siteDriver'
 import * as templates from '../chat/templates'
 import type {
@@ -187,6 +194,64 @@ export async function fetchContractOptions(dispatch: AppDispatch, player: Player
     reportError(dispatch, err)
     return null
   }
+}
+
+// --- Site view projection: read queries navigate the REAL site to the matching page. ---
+// Silent no-op when no site frame is registered (tests, boot); a registered-but-failing
+// drive reports one loud error line. Returns whether the site was actually navigated.
+
+async function runSiteView(dispatch: AppDispatch, run: () => Promise<void>): Promise<boolean> {
+  if (!hasSiteWindow()) return false
+  try {
+    await run()
+    return true
+  } catch (err) {
+    const detail = err instanceof DriverError ? ` (${err.message})` : ''
+    dispatch({
+      type: 'BOT_MESSAGE',
+      text: `I couldn't show that on the site${detail} — the answer above is still correct.`,
+      isError: true,
+    })
+    return false
+  }
+}
+
+export function viewTeamsOnSite(dispatch: AppDispatch): Promise<boolean> {
+  return runSiteView(dispatch, showTeamsOnSite)
+}
+
+export function viewTeamOnSite(
+  dispatch: AppDispatch,
+  team: Team,
+  probePlayers: string[],
+): Promise<boolean> {
+  return runSiteView(dispatch, () =>
+    showTeamOnSite({ id: team.id, abbreviation: team.abbreviation, name: team.name }, probePlayers),
+  )
+}
+
+export function viewPlayerOnSite(dispatch: AppDispatch, playerName: string): Promise<boolean> {
+  return runSiteView(dispatch, () => showPlayerOnSite(playerName))
+}
+
+export function viewPlayersOnSite(dispatch: AppDispatch, freeAgentsOnly: boolean): Promise<boolean> {
+  return runSiteView(dispatch, () => showPlayersOnSite(freeAgentsOnly))
+}
+
+export function viewSalaryCapOnSite(dispatch: AppDispatch): Promise<boolean> {
+  return runSiteView(dispatch, showSalaryCapOnSite)
+}
+
+// "Show the trade" = re-project the draft into the site's builder (idempotent full replay,
+// navigating back to the Trade Machine page).
+export function viewTradeOnSite(
+  dispatch: AppDispatch,
+  draft: TradeDraft,
+  ctx: { players: Player[]; draftPicks: DraftPick[]; teams: Team[] },
+): Promise<boolean> {
+  return runSiteView(dispatch, async () => {
+    await syncBuilder(draftToPlan(draft, ctx))
+  })
 }
 
 // --- Trade building (local state; legality always comes from /trades/validate) ---

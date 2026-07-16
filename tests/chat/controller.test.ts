@@ -1,12 +1,14 @@
 // Phase A basic tests for the chat controller: a message flows NLU → action layer /
 // clarification, and write intents produce a pending card rather than executing.
 
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { http } from 'msw'
 import { handleUserMessage } from '../../src/chat/controller'
 import { API_BASE } from '../../src/services/bballGmClient'
 import { initialState, type AppEvent, type AppState } from '../../src/state/types'
+import { registerSiteWindow } from '../../src/services/siteDriver'
 import { server } from '../mocks/server'
+import { FakeSite } from '../helpers/fakeSite'
 import { allPlayers, allTeams, makePick, makePlayer, players, salaryCapFixture } from '../fixtures'
 
 beforeAll(() => server.listen({ onUnhandledRequest: 'error' }))
@@ -365,6 +367,73 @@ describe('handleUserMessage', () => {
       }
       expect(events.some((e) => e.type === 'SUGGESTION_OFFERED')).toBe(false)
     })
+  })
+
+  describe('view intents drive the real site', () => {
+    let fake: FakeSite
+    beforeEach(() => {
+      fake = new FakeSite({ BOS: ['Jaylen Brown'], LAL: ['Jordan Poole', 'Chris Paul'] })
+      registerSiteWindow(() => fake.window)
+    })
+    afterEach(() => {
+      registerSiteWindow(null)
+      fake.destroy()
+    })
+
+    it('a roster query expands the team on the site, with no error line', async () => {
+      const { events, dispatch } = capture()
+      await handleUserMessage('Boston roster', loaded, dispatch)
+      expect(fake.route).toBe('/teams')
+      expect(fake.expandedTeam).toBe('BOS')
+      expect(events.every((e) => e.type !== 'BOT_MESSAGE' || !e.isError)).toBe(true)
+    })
+
+    it('a player query opens the player popup on the site', async () => {
+      const { dispatch } = capture()
+      await handleUserMessage('who is Jordan Poole', loaded, dispatch)
+      expect(fake.route).toBe('/players')
+      expect(fake.openedPlayer).toBe('Jordan Poole')
+    })
+
+    it('free agents and salary cap navigate their pages', async () => {
+      const { dispatch } = capture()
+      await handleUserMessage('show free agents', loaded, dispatch)
+      expect(fake.route).toBe('/players')
+      expect(fake.freeAgentsFilter).toBe(true)
+      await handleUserMessage('salary cap', loaded, dispatch)
+      expect(fake.route).toBe('/salary-cap')
+    })
+
+    it('notes that the builder left when a view navigates mid-draft', async () => {
+      const { events, dispatch } = capture()
+      await handleUserMessage('who is Jordan Poole', withTrade, dispatch)
+      const note = events.filter((e) => e.type === 'BOT_MESSAGE').at(-1)
+      expect(note?.type === 'BOT_MESSAGE' && note.text).toContain('rebuilds on your next trade action')
+    })
+
+    it('"show the trade" re-projects the draft into the real builder', async () => {
+      const state: AppState = {
+        ...withTrade,
+        tradeDraft: {
+          sides: [
+            { teamId: 2, playersOut: [players.jaylenBrown.id], picksOut: [] },
+            { teamId: 14, playersOut: [], picksOut: [] },
+          ],
+          lastValidation: null,
+        },
+      }
+      const { dispatch } = capture()
+      await handleUserMessage('show the trade', state, dispatch)
+      expect(fake.route).toBe('/')
+      expect(fake.selected).toEqual(['BOS', 'LAL'])
+      expect(fake.sending.get('BOS')).toEqual(['Jaylen Brown'])
+    })
+  })
+
+  it('view intents stay silent about the GUI when no site frame exists (tests, boot)', async () => {
+    const { events, dispatch } = capture()
+    await handleUserMessage('Boston roster', loaded, dispatch)
+    expect(events.map((e) => e.type)).toEqual(['USER_MESSAGE', 'TEAM_SELECTED', 'BOT_MESSAGE'])
   })
 
   it('falls back to a help hint on unrecognized input', async () => {
