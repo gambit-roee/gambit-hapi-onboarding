@@ -126,7 +126,7 @@ export function readSiteState(): SiteState {
 
 function writeKey(key: string, value: unknown): void {
   localStorage.setItem(key, JSON.stringify(value))
-  lastSeen[key] = localStorage.getItem(key)
+  acknowledgeExternalWrite()
 }
 
 // Commit a validated trade draft into the site's committed-trades mapping: every outgoing
@@ -273,6 +273,19 @@ function takeSnapshot(): void {
   for (const k of WATCHED_KEYS) lastSeen[k] = localStorage.getItem(k)
 }
 
+// Each active subscription registers a baseline refresher so a write WE initiated also
+// resets its diff baseline (`prev`) — not just the raw snapshot. Without this, the next
+// genuine site change would re-narrate our own earlier write alongside it.
+const baselineRefreshers = new Set<() => void>()
+
+// Call after any site-state write this app caused outside writeKey — e.g. the siteDriver
+// clicking the site's own "Keep Trade" button, which makes the SITE write localStorage.
+// The poller then treats the current stored state as already-seen and stays quiet.
+export function acknowledgeExternalWrite(): void {
+  takeSnapshot()
+  for (const refresh of baselineRefreshers) refresh()
+}
+
 // Polls localStorage and reports changes made by the user in the real site's UI.
 // Returns an unsubscribe function. On a schema mismatch, reports once and stops.
 export function subscribeSiteChanges(
@@ -288,6 +301,15 @@ export function subscribeSiteChanges(
   }
   takeSnapshot()
 
+  const refreshBaseline = () => {
+    try {
+      prev = readSiteState()
+    } catch {
+      // unreadable state: keep the old baseline — the poll tick will report the mismatch
+    }
+  }
+  baselineRefreshers.add(refreshBaseline)
+
   const timer = setInterval(() => {
     if (!snapshotChanged()) return
     try {
@@ -298,6 +320,7 @@ export function subscribeSiteChanges(
       if (changes.length > 0) onChanges(changes)
     } catch {
       clearInterval(timer)
+      baselineRefreshers.delete(refreshBaseline)
       onChanges([
         {
           kind: 'site_reset',
@@ -307,7 +330,10 @@ export function subscribeSiteChanges(
       ])
     }
   }, intervalMs)
-  return () => clearInterval(timer)
+  return () => {
+    clearInterval(timer)
+    baselineRefreshers.delete(refreshBaseline)
+  }
 }
 
 // --- Iframe reload registry: SiteFrame registers, the action layer triggers. ---

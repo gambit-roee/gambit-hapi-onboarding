@@ -35,11 +35,12 @@ function PendingCard() {
           onClick={() =>
             pending.kind === 'sign_player'
               ? void confirmPendingSign(dispatch, pending, 'ui')
-              : confirmPendingCommit(
+              : void confirmPendingCommit(
                   dispatch,
                   pending,
                   state.tradeDraft,
                   state.basePlayers,
+                  state.draftPicks,
                   state.teams,
                   'ui',
                 )

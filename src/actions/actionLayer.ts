@@ -5,12 +5,20 @@
 import type { Dispatch } from 'react'
 import { ApiError, bballGmClient } from '../services/bballGmClient'
 import {
+  acknowledgeExternalWrite,
   applySiteStateToPlayers,
   applyTradeToSite,
   readSiteState,
   recordSigningOnSite,
   reloadSiteFrame,
 } from '../services/siteBridge'
+import {
+  applyPlanToBuilder,
+  commitViaSiteButton,
+  draftToPlan,
+  DriverError,
+  markBuilderSynced,
+} from '../services/siteDriver'
 import * as templates from '../chat/templates'
 import type {
   ContractTier,
@@ -280,28 +288,58 @@ export function requestCommitTrade(
   dispatch({ type: 'PENDING_COMMIT_CREATED', pending, source })
 }
 
-export function confirmPendingCommit(
+export async function confirmPendingCommit(
   dispatch: AppDispatch,
   pending: PendingCommitTradeAction,
   currentDraft: TradeDraft | null,
   basePlayers: Player[],
+  draftPicks: DraftPick[],
   teams: Team[],
   source: ActionSource,
-): void {
+): Promise<void> {
   // If the draft changed while the card was open, cancel and require a fresh request
   // (same guardrail as signing — plan/notes.md Architecture #6, step 4).
   if (!currentDraft || JSON.stringify(currentDraft) !== JSON.stringify(pending.draft)) {
     dispatch({ type: 'PENDING_COMMIT_CANCELLED', pending, reason: 'state_changed', source })
     return
   }
-  try {
-    applyTradeToSite(pending.draft)
+  const finishCommit = () =>
     dispatch({
       type: 'TRADE_COMMITTED',
       summary: pending.summary,
       effectivePlayers: effectiveView(dispatch, basePlayers, teams),
       source,
     })
+
+  // Native path: replay the draft into the site's builder (idempotent — it should already
+  // match) and click the site's own "Keep Trade". The site writes its storage and
+  // re-renders live, so there is nothing to reload; we only re-baseline the poller so our
+  // own commit isn't narrated back as site activity.
+  try {
+    await applyPlanToBuilder(draftToPlan(pending.draft, { players: basePlayers, draftPicks, teams }))
+    await commitViaSiteButton()
+    acknowledgeExternalWrite()
+    markBuilderSynced(null) // the site cleared its builder — no reset replay needed
+    finishCommit()
+    return
+  } catch (err) {
+    if (!(err instanceof DriverError)) {
+      dispatch({ type: 'PENDING_COMMIT_CANCELLED', pending, reason: 'user', source })
+      reportError(dispatch, err)
+      return
+    }
+    // DOM drift degrades UX (a reload), never breaks committing — fall through, loudly.
+    dispatch({
+      type: 'BOT_MESSAGE',
+      text:
+        `The site's trade builder couldn't be driven directly (${err.message}) — ` +
+        "applying the trade through the site's stored data and reloading the view instead.",
+    })
+  }
+  try {
+    applyTradeToSite(pending.draft)
+    markBuilderSynced(null)
+    finishCommit()
     reloadSiteFrame()
   } catch (err) {
     dispatch({ type: 'PENDING_COMMIT_CANCELLED', pending, reason: 'user', source })

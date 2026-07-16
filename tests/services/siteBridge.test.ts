@@ -1,8 +1,9 @@
 // Phase A tests for the site bridge: schema validation, trade/signing writes, the
 // effective-player overlay, and change diffing. All offline (jsdom localStorage).
 
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
+  acknowledgeExternalWrite,
   applySiteStateToPlayers,
   applyTradeToSite,
   COMMITTED_TRADES_KEY,
@@ -10,6 +11,7 @@ import {
   readSiteState,
   recordSigningOnSite,
   SIGNED_FAS_KEY,
+  subscribeSiteChanges,
   type SiteState,
 } from '../../src/services/siteBridge'
 import { ApiError } from '../../src/services/bballGmClient'
@@ -191,5 +193,43 @@ describe('diffSiteState', () => {
 
   it('reports nothing when states are equal', () => {
     expect(diffSiteState(emptySite, emptySite, teamLabel, playerLabel)).toEqual([])
+  })
+})
+
+describe('subscribeSiteChanges + acknowledgeExternalWrite', () => {
+  const teamLabel = (id: number) => `Team${id}`
+  const playerLabel = (id: number) => players.jordanPoole.id === id ? 'Jordan Poole' : id === 16991 ? 'Jaylen Brown' : `player #${id}`
+
+  it('stays quiet about writes we acknowledged, but still reports later genuine changes', async () => {
+    vi.useFakeTimers()
+    try {
+      const seen: string[][] = []
+      const unsubscribe = subscribeSiteChanges(
+        (changes) => seen.push(changes.map((c) => c.description)),
+        { teamLabel, playerLabel },
+        50,
+      )
+
+      // A write made through the site's own code (e.g. siteDriver clicking "Keep Trade"),
+      // acknowledged by us: the poller must not narrate it.
+      localStorage.setItem(COMMITTED_TRADES_KEY, JSON.stringify({ playerTeam: { '16991': 14 }, pickTeam: {} }))
+      acknowledgeExternalWrite()
+      await vi.advanceTimersByTimeAsync(200)
+      expect(seen).toEqual([])
+
+      // A later genuine site-side change reports ONLY itself — not our earlier write.
+      localStorage.setItem(
+        COMMITTED_TRADES_KEY,
+        JSON.stringify({ playerTeam: { '16991': 14, '17329': 2 }, pickTeam: {} }),
+      )
+      await vi.advanceTimersByTimeAsync(200)
+      expect(seen).toHaveLength(1)
+      expect(seen[0].join(' ')).toContain('Jordan Poole')
+      expect(seen[0].join(' ')).not.toContain('Jaylen Brown')
+
+      unsubscribe()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

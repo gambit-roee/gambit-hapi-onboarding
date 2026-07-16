@@ -241,6 +241,21 @@ export async function commitViaSiteButton(): Promise<void> {
   await waitFor('commit applied', () => findButton(siteDocument(), ANCHOR.keepTrade) === null)
 }
 
+// --- Synced-key marker: which draft shape the builder is known to reflect. ---
+// (JSON of TradeDraft.sides, or null for a clean builder.) The sync hook reads it to skip
+// redundant replays; the commit flow marks it clean because the site's own "Keep Trade"
+// already resets the builder — no reset navigation needed after a native commit.
+
+let builderSyncedKey: string | null = null
+
+export function markBuilderSynced(key: string | null): void {
+  builderSyncedKey = key
+}
+
+export function getBuilderSyncedKey(): string | null {
+  return builderSyncedKey
+}
+
 // --- Latest-wins serialization: one replay at a time; superseded plans are skipped. ---
 
 let latestTicket = 0

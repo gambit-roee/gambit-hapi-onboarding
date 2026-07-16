@@ -58,7 +58,16 @@ describe('live end-to-end chat session', () => {
       expect(state.pendingAction).toMatchObject({ kind: 'commit_trade' })
       const pending = state.pendingAction
       if (pending?.kind === 'commit_trade') {
-        confirmPendingCommit(dispatch, pending, state.tradeDraft, state.basePlayers, state.teams, 'ui')
+        // jsdom has no site iframe, so this exercises the localStorage fallback path.
+        await confirmPendingCommit(
+          dispatch,
+          pending,
+          state.tradeDraft,
+          state.basePlayers,
+          state.draftPicks,
+          state.teams,
+          'ui',
+        )
       }
       expect(state.tradeDraft).toBeNull()
       const committed = JSON.parse(localStorage.getItem(COMMITTED_TRADES_KEY)!)

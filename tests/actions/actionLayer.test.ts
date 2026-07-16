@@ -13,12 +13,14 @@ import {
   tradeDraftToRequest,
   validateTradeDraft,
 } from '../../src/actions/actionLayer'
-import { COMMITTED_TRADES_KEY, SIGNED_FAS_KEY } from '../../src/services/siteBridge'
+import { COMMITTED_TRADES_KEY, SIGNED_FAS_KEY, registerSiteReloader } from '../../src/services/siteBridge'
+import { driverTiming, registerSiteWindow } from '../../src/services/siteDriver'
 import { API_BASE } from '../../src/services/bballGmClient'
 import type { ContractTier, TradeDraft } from '../../src/types/domain'
 import type { AppEvent } from '../../src/state/types'
 import { server } from '../mocks/server'
 import { allPlayers, allTeams, players, salaryCapFixture, teams, validationResultFixture } from '../fixtures'
+import { FakeSite } from '../helpers/fakeSite'
 
 beforeAll(() => server.listen({ onUnhandledRequest: 'error' }))
 beforeEach(() => localStorage.clear())
@@ -131,24 +133,61 @@ describe('commit trade (write — guardrail)', () => {
     expect(localStorage.getItem(COMMITTED_TRADES_KEY)).toBeNull()
   })
 
-  it("confirmPendingCommit writes the site's committed-trades mapping and dispatches TRADE_COMMITTED", () => {
-    const { events, dispatch } = capture()
-    requestCommitTrade(dispatch, draft, 'summary', 'chat')
-    const pending = events[0].type === 'PENDING_COMMIT_CREATED' ? events[0].pending : null
-    confirmPendingCommit(dispatch, pending!, draft, allPlayers, allTeams, 'ui')
-    expect(events.at(-1)).toMatchObject({ type: 'TRADE_COMMITTED', summary: 'summary' })
-    expect(JSON.parse(localStorage.getItem(COMMITTED_TRADES_KEY)!)).toEqual({
-      playerTeam: { '16991': 14, '17329': 2 },
-      pickTeam: {},
-    })
+  it('commits natively through the site\'s own "Keep Trade" button — no localStorage write, no reload', async () => {
+    const fake = new FakeSite({ BOS: ['Jaylen Brown'], LAL: ['Jordan Poole'] })
+    registerSiteWindow(() => fake.window)
+    const savedTiming = { ...driverTiming }
+    driverTiming.intervalMs = 2
+    driverTiming.timeoutMs = 250
+    const reloader = vi.fn()
+    registerSiteReloader(reloader)
+    try {
+      const { events, dispatch } = capture()
+      requestCommitTrade(dispatch, draft, 'summary', 'chat')
+      const pending = events[0].type === 'PENDING_COMMIT_CREATED' ? events[0].pending : null
+      await confirmPendingCommit(dispatch, pending!, draft, allPlayers, [], allTeams, 'ui')
+      expect(events.at(-1)).toMatchObject({ type: 'TRADE_COMMITTED', summary: 'summary' })
+      expect(fake.committed).toBe(true) // the site's own button did the commit…
+      expect(localStorage.getItem(COMMITTED_TRADES_KEY)).toBeNull() // …not our bridge write
+      expect(reloader).not.toHaveBeenCalled() // and the site updated live, no reload
+      expect(events.some((e) => e.type === 'BOT_MESSAGE')).toBe(false) // no fallback notice
+    } finally {
+      Object.assign(driverTiming, savedTiming)
+      registerSiteWindow(null)
+      registerSiteReloader(null)
+      fake.destroy()
+    }
   })
 
-  it('cancels the commit when the draft changed since the card was created', () => {
+  it("falls back to the localStorage write + reload when the builder can't be driven, and says so", async () => {
+    // No site window registered → DriverError('site-frame') → fallback path.
+    const reloader = vi.fn()
+    registerSiteReloader(reloader)
+    try {
+      const { events, dispatch } = capture()
+      requestCommitTrade(dispatch, draft, 'summary', 'chat')
+      const pending = events[0].type === 'PENDING_COMMIT_CREATED' ? events[0].pending : null
+      await confirmPendingCommit(dispatch, pending!, draft, allPlayers, [], allTeams, 'ui')
+      expect(events.at(-1)).toMatchObject({ type: 'TRADE_COMMITTED', summary: 'summary' })
+      const notice = events.find((e) => e.type === 'BOT_MESSAGE')
+      expect(notice).toBeDefined()
+      if (notice?.type === 'BOT_MESSAGE') expect(notice.text).toContain("couldn't be driven")
+      expect(JSON.parse(localStorage.getItem(COMMITTED_TRADES_KEY)!)).toEqual({
+        playerTeam: { '16991': 14, '17329': 2 },
+        pickTeam: {},
+      })
+      expect(reloader).toHaveBeenCalledTimes(1)
+    } finally {
+      registerSiteReloader(null)
+    }
+  })
+
+  it('cancels the commit when the draft changed since the card was created', async () => {
     const { events, dispatch } = capture()
     requestCommitTrade(dispatch, draft, 'summary', 'chat')
     const pending = events[0].type === 'PENDING_COMMIT_CREATED' ? events[0].pending : null
     const changedDraft: TradeDraft = { ...draft, sides: [draft.sides[0], { ...draft.sides[1], playersOut: [] }] }
-    confirmPendingCommit(dispatch, pending!, changedDraft, allPlayers, allTeams, 'ui')
+    await confirmPendingCommit(dispatch, pending!, changedDraft, allPlayers, [], allTeams, 'ui')
     expect(events.at(-1)).toMatchObject({ type: 'PENDING_COMMIT_CANCELLED', reason: 'state_changed' })
     expect(localStorage.getItem(COMMITTED_TRADES_KEY)).toBeNull()
   })

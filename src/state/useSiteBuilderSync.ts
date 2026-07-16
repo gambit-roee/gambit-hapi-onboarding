@@ -4,16 +4,13 @@
 // latest-wins by the driver, and fail-loud via SITE_BUILDER_SYNC_FAILED.
 
 import { useEffect, useRef, type Dispatch } from 'react'
-import { draftToPlan, syncBuilder } from '../services/siteDriver'
+import {
+  draftToPlan,
+  getBuilderSyncedKey,
+  markBuilderSynced,
+  syncBuilder,
+} from '../services/siteDriver'
 import type { AppEvent, AppState } from './types'
-
-// The last draft shape the builder is known to reflect. Module-level so the commit flow
-// (which leaves the builder clean via the site's own button) can mark it without a replay.
-let lastSyncedKey: string | null = null
-
-export function markBuilderSynced(key: string | null): void {
-  lastSyncedKey = key
-}
 
 export function draftSidesKey(draft: AppState['tradeDraft']): string | null {
   return draft ? JSON.stringify(draft.sides) : null
@@ -28,7 +25,7 @@ export function useSiteBuilderSync(state: AppState, dispatch: Dispatch<AppEvent>
 
   useEffect(() => {
     if (state.loading) return
-    if (sidesKey === lastSyncedKey) return // the builder already shows this draft
+    if (sidesKey === getBuilderSyncedKey()) return // the builder already shows this draft
     const timer = setTimeout(() => {
       void (async () => {
         const current = stateRef.current
