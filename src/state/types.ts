@@ -108,6 +108,8 @@ export type AppEvent =
       teamB: { id: number; label: string }
       source: ActionSource
     }
+  // Bare "trade" — opens the site's trade machine and enters the chat's trade context.
+  | { type: 'TRADE_MACHINE_OPENED'; source: ActionSource }
   // A whole trade proposed in one message ("trade X and Y to Boston for Z") — builds the
   // complete draft atomically so narration and the stale-commit guard see one change.
   | {
@@ -162,6 +164,9 @@ export interface AppState {
   siteSync: 'synced' | 'syncing' | 'failed'
   // Outstanding "did you mean …?" corrected sentence, accepted by replying "yes".
   pendingSuggestion: string | null
+  // Conversational focus. The chat is in TRADE CONTEXT when this is 'trade' OR a draft
+  // exists — bare entity names then read as trade assets instead of view requests.
+  chatFocus: 'trade' | null
 }
 
 export const initialState: AppState = {
@@ -178,4 +183,5 @@ export const initialState: AppState = {
   messages: [],
   siteSync: 'synced',
   pendingSuggestion: null,
+  chatFocus: null,
 }

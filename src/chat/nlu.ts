@@ -25,6 +25,10 @@ export type AssetPhrase =
   | { raw: string; kind: 'player'; player: Resolution<Player> }
   | { raw: string; kind: 'pick'; pick: PickPhrase }
 
+// A phrase in a bare entity mention ("poole and jokic", "boston"). Reuses AssetPhrase so
+// the trade-context path converts by filtering, not mapping.
+export type MentionPhrase = AssetPhrase | { raw: string; kind: 'team'; team: Resolution<Team> }
+
 export type ParsedIntent =
   | { intent: 'help' }
   | { intent: 'show_teams' }
@@ -48,6 +52,8 @@ export type ParsedIntent =
   | { intent: 'validate_trade' }
   | { intent: 'commit_trade' }
   | { intent: 'clear_trade' }
+  | { intent: 'open_trade' } // bare "trade" — open the trade machine / enter trade context
+  | { intent: 'entity_mention'; phrases: MentionPhrase[] } // bare names; meaning is contextual
   | { intent: 'unknown' }
 
 function hasToken(norm: string, ...words: string[]): boolean {
@@ -91,6 +97,13 @@ function detectPick(norm: string, gazetteer: Gazetteer): PickPhrase | null {
 }
 
 const TRADE_VERBS = ['trade', 'trades', 'trading', 'send', 'sends', 'sending']
+
+// Bare "trade" (and fluff around it) means "open the trade machine". Fires only when EVERY
+// token is filler — any real word ("show", "start", a name, "for") routes elsewhere.
+const OPEN_TRADE_FILLER = new Set([
+  'trade', 'trades', 'trading', 'machine', 'the', 'a', 'an', 'open', 'new', 'up', 'window',
+  'builder', 'please',
+])
 
 function parseAssetSegment(segment: string, gazetteer: Gazetteer): AssetPhrase[] {
   return segment
@@ -159,6 +172,58 @@ function tryParsePropose(text: string, gazetteer: Gazetteer): ParsedIntent | nul
   return { intent: 'propose_trade', teamA, teamB, outAssets, inAssets }
 }
 
+// Bare entity mention: "jordan poole", "boston", "poole and jokic", "brown, a 2027 first".
+// The FINAL fallback before 'unknown' — every keyword branch has already declined. Returns
+// null (→ unknown) unless the message splits into short, plausibly-resolving phrases.
+function tryParseEntityMention(text: string, gazetteer: Gazetteer): ParsedIntent | null {
+  const norm = normalize(text.replace(/,/g, ' and '))
+  if (!norm) return null
+  const rawPhrases = norm
+    .split(/\b(?:and|plus|with)\b/)
+    .map((s) => s.trim())
+    .filter(Boolean)
+  if (rawPhrases.length === 0) return null
+
+  const phrases: MentionPhrase[] = []
+  let plausible = 0
+  for (const raw of rawPhrases) {
+    const tokenCount = raw.split(' ').length
+    const pick = detectPick(raw, gazetteer)
+    if (pick) {
+      // Pick phrases carry qualifiers ("the celtics 2027 first round pick") — allow more.
+      if (tokenCount > 6) return null
+      phrases.push({ raw, kind: 'pick', pick })
+      plausible += 1
+      continue
+    }
+    // Names are short; one long non-pick phrase means this is prose, not a mention.
+    if (tokenCount > 3) return null
+    const team = resolveTeam(gazetteer, raw)
+    if (team.status === 'found' || team.status === 'ambiguous') {
+      phrases.push({ raw, kind: 'team', team })
+      plausible += 1
+      continue
+    }
+    const player = resolvePlayer(gazetteer, raw)
+    if (player.status === 'found' || player.status === 'ambiguous') {
+      phrases.push({ raw, kind: 'player', player })
+      plausible += 1
+      continue
+    }
+    // Fuzzy near-misses only count for very short phrases ("jordn pool"), so 3-token
+    // garbage can't turn into a did-you-mean.
+    if (tokenCount <= 2 && (player.suggestions.length > 0 || team.suggestions.length > 0)) {
+      if (player.suggestions.length > 0) phrases.push({ raw, kind: 'player', player })
+      else phrases.push({ raw, kind: 'team', team })
+      plausible += 1
+      continue
+    }
+    phrases.push({ raw, kind: 'player', player }) // unresolved carrier — reported by the controller
+  }
+  if (plausible === 0) return null
+  return { intent: 'entity_mention', phrases }
+}
+
 export function parseMessage(text: string, gazetteer: Gazetteer): ParsedIntent {
   const norm = normalize(text)
   if (!norm) return { intent: 'unknown' }
@@ -167,6 +232,8 @@ export function parseMessage(text: string, gazetteer: Gazetteer): ParsedIntent {
 
   // Trade-flow intents (checked before generic "show" so "show the trade" wins over rosters)
   if (hasToken(norm, 'trade', 'trading')) {
+    // Bare "trade" (all filler tokens) = open the trade machine / enter trade context.
+    if (norm.split(' ').every((t) => OPEN_TRADE_FILLER.has(t))) return { intent: 'open_trade' }
     if (hasToken(norm, 'clear', 'cancel', 'reset')) return { intent: 'clear_trade' }
     if (hasToken(norm, 'commit', 'execute', 'finalize', 'apply'))
       return { intent: 'commit_trade' }
@@ -251,6 +318,11 @@ export function parseMessage(text: string, gazetteer: Gazetteer): ParsedIntent {
       return { intent: 'show_player', player }
     return { intent: 'show_team', team }
   }
+
+  // Final fallback: a bare entity mention — its meaning depends on the chat's context
+  // (view request normally; trade assets while the trade machine is open).
+  const mention = tryParseEntityMention(text, gazetteer)
+  if (mention) return mention
 
   return { intent: 'unknown' }
 }

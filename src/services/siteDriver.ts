@@ -422,6 +422,9 @@ export function showPlayerOnSite(playerName: string): Promise<void> {
 export function showSalaryCapOnSite(): Promise<void> {
   return enqueueSiteTask(doShowSalaryCap)
 }
+export function showTradeMachineOnSite(): Promise<void> {
+  return enqueueSiteTask(() => navTo('/'))
+}
 
 // --- Synced-key marker: which draft shape the builder is known to reflect. ---
 // (JSON of TradeDraft.sides, or null for a clean builder.) The sync hook reads it to skip

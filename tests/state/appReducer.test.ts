@@ -39,6 +39,23 @@ describe('appReducer', () => {
     expect(state.messages.at(-1)).toMatchObject({ kind: 'user', text: 'show teams' })
   })
 
+  it('enters trade context when the trade machine is opened, exits on clear/commit', () => {
+    let state = appReducer(loadedState(), { type: 'TRADE_MACHINE_OPENED', source: 'chat' })
+    expect(state.chatFocus).toBe('trade')
+    expect(state.messages.at(-1)?.text).toBe('Opened the trade machine.')
+    state = appReducer(state, { type: 'TRADE_CLEARED', source: 'chat' })
+    expect(state.chatFocus).toBeNull()
+
+    state = appReducer(loadedState(), { type: 'TRADE_MACHINE_OPENED', source: 'chat' })
+    state = appReducer(state, {
+      type: 'TRADE_COMMITTED',
+      summary: 'x',
+      effectivePlayers: [],
+      source: 'ui',
+    })
+    expect(state.chatFocus).toBeNull()
+  })
+
   it('builds a complete draft atomically from a one-message proposal and narrates it', () => {
     const state = appReducer(loadedState(), {
       type: 'TRADE_PROPOSED',

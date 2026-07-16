@@ -76,6 +76,7 @@ export function appReducer(state: AppState, event: AppEvent): AppState {
         ...state,
         pendingAction: null,
         tradeDraft: null,
+        chatFocus: null, // the trade conversation is over
         players: event.effectivePlayers,
         messages: withNarration(state, event),
       }
@@ -93,6 +94,8 @@ export function appReducer(state: AppState, event: AppEvent): AppState {
         },
         messages: withNarration(state, event),
       }
+    case 'TRADE_MACHINE_OPENED':
+      return { ...state, chatFocus: 'trade', messages: withNarration(state, event) }
     case 'TRADE_PROPOSED':
       return {
         ...state,
@@ -126,7 +129,7 @@ export function appReducer(state: AppState, event: AppEvent): AppState {
       }
     }
     case 'TRADE_CLEARED':
-      return { ...state, tradeDraft: null, messages: withNarration(state, event) }
+      return { ...state, tradeDraft: null, chatFocus: null, messages: withNarration(state, event) }
     case 'SUGGESTION_OFFERED':
       return { ...state, pendingSuggestion: event.corrected }
     case 'SUGGESTION_CLEARED':

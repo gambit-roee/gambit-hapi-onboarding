@@ -33,6 +33,8 @@ export function narrate(event: AppEvent): string | null {
         `${fmtMoney(p.firstYearSalary)} first-year salary (${p.tierLabel}).`
       )
     }
+    case 'TRADE_MACHINE_OPENED':
+      return 'Opened the trade machine.'
     case 'TRADE_STARTED':
       return `Trade started between the ${event.teamA.label} and the ${event.teamB.label}.`
     case 'TRADE_PROPOSED':

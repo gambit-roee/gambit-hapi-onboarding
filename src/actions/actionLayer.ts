@@ -24,6 +24,7 @@ import {
   showSalaryCapOnSite,
   showTeamOnSite,
   showTeamsOnSite,
+  showTradeMachineOnSite,
   syncBuilder,
 } from '../services/siteDriver'
 import * as templates from '../chat/templates'
@@ -240,6 +241,15 @@ export function viewPlayersOnSite(dispatch: AppDispatch, freeAgentsOnly: boolean
 
 export function viewSalaryCapOnSite(dispatch: AppDispatch): Promise<boolean> {
   return runSiteView(dispatch, showSalaryCapOnSite)
+}
+
+export function viewTradeMachineOnSite(dispatch: AppDispatch): Promise<boolean> {
+  return runSiteView(dispatch, showTradeMachineOnSite)
+}
+
+// Bare "trade": enter the chat's trade context (narrated once by the reducer).
+export function openTradeMachine(dispatch: AppDispatch, source: ActionSource): void {
+  dispatch({ type: 'TRADE_MACHINE_OPENED', source })
 }
 
 // "Show the trade" = re-project the draft into the site's builder (idempotent full replay,
