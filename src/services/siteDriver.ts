@@ -90,8 +90,10 @@ const ANCHOR = {
   freeAgentsFilter: /^free agents$/i, // /players team-filter button
 }
 
-// Tests shorten these; production polls every 100ms up to 8s per step.
-export const driverTiming = { intervalMs: 100, timeoutMs: 8000 }
+// Tests shorten these; production polls every 100ms up to 8s per step. Initial site load
+// (the proxied 3MB bundle, cold) can take far longer than any single step — it gets its
+// own readiness budget.
+export const driverTiming = { intervalMs: 100, timeoutMs: 8000, readyTimeoutMs: 20000 }
 
 function siteDocument(): Document {
   const win = getSiteWindow?.()
@@ -196,12 +198,29 @@ function occurrences(panel: Element, needle: string): number {
   return (panel.textContent ?? '').split(needle).length - 1
 }
 
+// The SPA is ready once its header nav has rendered. Separate (longer) budget than a
+// normal step: the first load pulls the whole site bundle through the proxy.
+async function awaitSiteReady(): Promise<void> {
+  const started = Date.now()
+  for (;;) {
+    try {
+      if (siteDocument().querySelector('a[href="/teams"]')) return
+    } catch {
+      // frame not available yet — keep polling until the ready budget runs out
+    }
+    if (Date.now() - started >= driverTiming.readyTimeoutMs)
+      throw new DriverError('site loading', 'the site never finished loading')
+    await new Promise((r) => setTimeout(r, driverTiming.intervalMs))
+  }
+}
+
 // Reset = in-place navigation back to the trade machine route. The site persists no draft,
 // so this always yields a clean builder — and also recovers when the user navigated the
 // iframe to another page.
 async function resetToLanding(): Promise<void> {
   const win = getSiteWindow?.()
   if (!win) throw new DriverError('site-frame', 'the site frame is not available')
+  await awaitSiteReady() // never reset a frame that is still doing its first load
   win.location.replace('/')
   await waitFor('landing', () => {
     const d = siteDocument()
@@ -304,6 +323,7 @@ function currentPath(): string | null {
 
 // SPA navigation by clicking the header link — no reload; the target page mounts fresh.
 async function navTo(path: string): Promise<void> {
+  await awaitSiteReady()
   if (currentPath() === path) return
   await clickUntil(
     `open ${path}`,

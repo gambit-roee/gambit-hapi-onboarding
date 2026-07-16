@@ -49,6 +49,32 @@ recorded interaction contract) + `npm run test:e2e` (opt-in Playwright, real bro
 through the dev proxy) — passing 2026-07-16. jsdom can NOT verify the real DOM contract; only the
 e2e can (see TESTS.md).
 
+### Same-day follow-up 1: view sync — read queries drive the site's GUI
+User feedback: "show a player/team doesn't show on the GUI." Added `siteDriver` view navigation
+(spike-verified, read-only): header nav = plain `<a href>` links (SPA nav by clicking, page
+components mount fresh); `/teams` cards are clickable divs that EXPAND IN PLACE showing the
+roster; `/players` has a live `input[placeholder="Search players..."]` (drive via the native
+value setter + `input` event), clickable `<tr>` rows opening a player-card popup, and a
+"Free Agents" filter button; `/salary-cap` is static.
+- New driver fns (`showTeamsOnSite`/`showTeamOnSite`/`showPlayersOnSite`/`showPlayerOnSite`/
+  `showSalaryCapOnSite`) run through the same serialized chain as replays (`enqueueSiteTask` —
+  ordered, never superseded). `hasSiteWindow()` gates the action layer: silent no-op without a
+  frame (tests/boot), loud error line on a real drive failure.
+- Controller: every read intent projects (`show_trade` re-projects the draft into the builder);
+  a mid-draft view navigation appends a note — the builder rebuilds on the next trade action
+  (idempotent full replays make the stale-marker window safe; decided with user).
+- `awaitSiteReady()` (default 20s, `driverTiming.readyTimeoutMs`): the FIRST iframe load pulls
+  the whole ~3MB bundle through the proxy and can exceed the 8s step budget — every drive now
+  waits for the header nav to exist before operating. (Found via a failing e2e, not offline tests.)
+
+### Same-day follow-up 2: intuitive names — combined "did you mean", accepted with "yes"
+User feedback: "trade poole for george" must work. Token (first/last-name) matching already
+resolved unique partial names; NEW: when a proposal fails and EVERY failing phrase has exactly
+one candidate, the chat asks ONE question with the fully-corrected sentence and stores it as
+`state.pendingSuggestion`; replying yes/yep/ok runs the corrected sentence (still clarification-
+acceptance — commits keep the confirmation card). Any other reply discards it. Ambiguous names
+(several candidates) keep the list-and-ask behavior, never a yes-flow.
+
 ## 2026-07-16 Phase 0 spike: the real builder IS drivable with synthetic events (verified headless)
 
 Method: Playwright (headless Chromium) against the dev proxy, but **all interactions dispatched via

@@ -44,6 +44,7 @@ const savedTiming = { ...driverTiming }
 beforeEach(() => {
   driverTiming.intervalMs = 2
   driverTiming.timeoutMs = 250
+  driverTiming.readyTimeoutMs = 250
   fake = new FakeSite({
     BOS: ['Jaylen Brown', '2027 Rd1 — Own'],
     LAL: ['Jordan Poole'],

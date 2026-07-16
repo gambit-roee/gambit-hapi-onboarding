@@ -36,6 +36,10 @@ zero backend code. Then:
   button — the site updates live, no reload. If its DOM has drifted, the chat falls back to
   writing the site's (versioned) localStorage schemas and reloading, and says so. Every stored
   write validates the existing shape first rather than corrupting the site's data.
+- **Chat → site (views)**: read queries navigate the real site too — "Boston roster" opens the
+  Teams page with the Celtics card expanded, "who is Jordan Poole" opens his player card on the
+  Players page, "show free agents" applies the site's own filter, "salary cap" opens that page,
+  and "show the trade" projects the draft back into the builder.
 - **Site → chat**: a poller diffs the site's localStorage and narrates actions you perform in the
   real UI into the chat feed (and stays quiet about writes the chat itself caused).
 - A slim status chip floats over the site showing the validation verdict and whether the builder

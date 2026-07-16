@@ -1,4 +1,19 @@
-# End of session — 2026-07-16 (4th update: one-shot NL → real-builder pivot SHIPPED)
+# End of session — 2026-07-16 (5th update: view sync + intuitive names SHIPPED)
+
+## This update (user feedback round, both verified by passing e2e)
+- **View sync**: every chat read query now drives the real site's GUI (team card expand, player
+  popup, Free Agents filter, salary-cap page, "show the trade" re-projection). Mid-draft views
+  navigate away with a note; the builder rebuilds on the next trade action.
+- **Intuitive names**: "trade poole for george"-style partial names resolve when unique; when
+  every failing phrase has one clear candidate the chat offers ONE corrected sentence,
+  acceptable by replying "yes" (`pendingSuggestion` state).
+- New driver readiness gate (`readyTimeoutMs`, 20s) — first iframe load can exceed step budgets.
+- 133 offline tests green; BOTH e2e specs (`oneShotTrade`, `viewSync`) passing 2026-07-16.
+- Details: `plan/notes.md` "Same-day follow-up" sections.
+
+---
+
+# Earlier — 2026-07-16 (4th update: one-shot NL → real-builder pivot SHIPPED)
 
 ## Goal
 Chatbot that operates the REAL bball-gm.com trade machine. This session's pivot: one

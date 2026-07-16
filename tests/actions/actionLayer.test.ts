@@ -139,6 +139,7 @@ describe('commit trade (write — guardrail)', () => {
     const savedTiming = { ...driverTiming }
     driverTiming.intervalMs = 2
     driverTiming.timeoutMs = 250
+    driverTiming.readyTimeoutMs = 250
     const reloader = vi.fn()
     registerSiteReloader(reloader)
     try {
