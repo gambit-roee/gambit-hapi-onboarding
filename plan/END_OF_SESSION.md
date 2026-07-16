@@ -1,78 +1,80 @@
-# End of session — 2026-07-16 (6th update: conversational trade context SHIPPED)
+# End of session — 2026-07-16 (consolidated: the conversational real-site pivot SHIPPED)
 
-## This update (user feedback round; e2e-verified)
-- **Trade context**: bare "trade" opens the real trade machine and enters a chat trade context
-  (`chatFocus`); bare names then mean trade assets — "poole and jokic" starts/extends the trade
-  (teams inferred by ownership, atomic propose or per-asset add); clear/commit exits the
-  context, after which a bare "jordan poole" shows player info again. Outside a trade, bare
-  multi-names / two teams only OFFER the corresponding action via the "did you mean → yes" flow.
-- Propose-trade resolution extracted into a shared core (behavior-neutral refactor, own commit).
-- 151 offline tests green; both e2e specs passing 2026-07-16 (incl. the new context flow).
-- Details: `plan/notes.md` "Same-day follow-up 3".
+## Goal of this session
+Pivot the chatbot from "chat next to the site" to **the chat operating the REAL bball-gm.com
+GUI**: a user describes what they want in natural language and watches the actual site do it.
+Steering plan: `plan/PIVOT_STEERING_PLAN.md` (all phases ✅). Architecture doc of record:
+`plan/notes.md` (2026-07-16 sections at the top, newest first).
 
----
+## What shipped (all e2e-verified against the live site)
 
-# Earlier — 2026-07-16 (5th update: view sync + intuitive names SHIPPED)
+1. **One-shot NL trades → the real builder** — "trade X and a 2027 first to Boston for Y"
+   parses (rule-based grammar), resolves all-or-nothing with fact-based routing, builds the
+   draft atomically (`TRADE_PROPOSED`) + auto-validates, and `useSiteBuilderSync` replays it
+   into the real site's trade builder via `siteDriver` synthetic clicks. Commit = the
+   confirmation card clicking the site's own "Keep Trade" (live update, NO reload), with a
+   narrated schema-validated localStorage fallback so committing can never break.
+2. **View sync** — every read query drives the GUI: "boston roster" expands the Celtics card
+   on /teams, "who is jordan poole" opens his popup on /players, "show free agents" applies
+   the site's filter, "salary cap" opens that page, "show the trade" re-projects the draft.
+3. **Intuitive names** — partial names resolve when unique ("trade poole for george"); any
+   failure where every phrase has one clear candidate produces ONE corrected sentence offer,
+   accepted by replying "yes" (`pendingSuggestion`). Never applied without that yes.
+4. **Conversational trade context** — bare "trade" opens the trade machine and sets
+   `chatFocus:'trade'`; bare names then mean trade assets ("poole and jokic" starts/extends
+   the trade, teams inferred by ownership); clear/commit exits the context, after which a bare
+   "jordan poole" is a view request again. Outside the context, bare multi-names or two team
+   names only OFFER the action via the did-you-mean flow.
 
-## This update (user feedback round, both verified by passing e2e)
-- **View sync**: every chat read query now drives the real site's GUI (team card expand, player
-  popup, Free Agents filter, salary-cap page, "show the trade" re-projection). Mid-draft views
-  navigate away with a note; the builder rebuilds on the next trade action.
-- **Intuitive names**: "trade poole for george"-style partial names resolve when unique; when
-  every failing phrase has one clear candidate the chat offers ONE corrected sentence,
-  acceptable by replying "yes" (`pendingSuggestion` state).
-- New driver readiness gate (`readyTimeoutMs`, 20s) — first iframe load can exceed step budgets.
-- 133 offline tests green; BOTH e2e specs (`oneShotTrade`, `viewSync`) passing 2026-07-16.
-- Details: `plan/notes.md` "Same-day follow-up" sections.
+State of proof: **151 offline tests** (`npm test`, deterministic, incl. driver tests against a
+jsdom FakeSite implementing the recorded site contract) + **2 opt-in Playwright e2e specs**
+(`oneShotTrade`, `viewSync` — the ONLY automated proof of the real-DOM layer) all passing
+2026-07-16. Boundary documented in `plan/TESTS.md`.
 
----
+## Key decisions (user-approved)
+- Target GUI = the REAL site's builder via same-origin DOM automation — supersedes the old
+  "puppeteering rejected" call (it predated the proxy; the Phase 0 spike proved plain
+  `.click()` drives everything, no Radix in the flow).
+- Parsing stays rule-based — NO LLM (core principle). Two-team trades only.
+- All flows coexist: one-shot sentence, multi-turn start/add, context-aware bare names.
+- Views always win over the builder view mid-draft (builder rebuilds on the next trade
+  action); chat draft is the single source of truth, last-writer-wins over manual clicks.
+- Verification = opt-in Playwright (`npm run test:e2e`), never in the default suite.
 
-# Earlier — 2026-07-16 (4th update: one-shot NL → real-builder pivot SHIPPED)
+## Architecture pointers (where things live)
+- `src/chat/nlu.ts` — intents incl. `propose_trade` grammar, `open_trade` (all-filler-tokens
+  rule), `entity_mention` (final fallback; short-phrase gates keep prose as `unknown`).
+- `src/chat/controller.ts` — context rule (`chatFocus:'trade' || draft`), shared resolution
+  core (`ResolutionReport` → `resolveNamedTeams`/`resolveAssetPhrases`/`inferTeamPair`/
+  `resolvePickAssets`/`buildSidesAndSummary`/`dispatchProposal`/`reportOrSuggest`), the
+  did-you-mean interception, `handleEntityMention` matrix.
+- `src/services/siteDriver.ts` — ALL real-DOM automation: `ANCHOR` block (single place to fix
+  on site redeploys), `clickUntil` (navigation-proof clicks), panel detection, view
+  navigation, `awaitSiteReady` (20s first-load gate), latest-wins replay chain, `DriverError`.
+- `src/state/useSiteBuilderSync.ts` — draft → builder projection (debounced, fail-loud).
+- `src/services/siteBridge.ts` — localStorage schemas, poller + `acknowledgeExternalWrite`
+  (fixed latent double-narration bug: writes now refresh the diff baseline too).
 
-## Goal
-Chatbot that operates the REAL bball-gm.com trade machine. This session's pivot: one
-natural-language sentence fills the real site's trade builder (teams, players, picks, routing)
-and the GUI updates live. Plan: `plan/PIVOT_STEERING_PLAN.md` (all phases ✅). Architecture doc of
-record: `plan/notes.md` (see the two new dated 2026-07-16 sections at the top).
+## Fragile spots
+- The site can redeploy new markup: e2e breaks → fix `ANCHOR` in `siteDriver.ts`, guided by
+  "hard-won real-DOM facts" in `plan/notes.md` (document-swap click race → `clickUntil`;
+  panel anchor = minimal `"Total: $"` container, NOT the hint text; "Trading Out" is
+  CSS-uppercased; first load can exceed 8s → readiness gate).
+- Driver failures are fail-loud (`siteSync:'failed'` + chat error line) and NEVER roll back
+  chat state; commit always has the localStorage fallback.
 
-## Status — DONE this session
-- **The pivot is fully implemented and verified end-to-end**: `propose_trade` grammar →
-  all-or-nothing resolution + fact-based routing → atomic `TRADE_PROPOSED` + auto-validate →
-  `useSiteBuilderSync` replays the draft into the REAL builder via `siteDriver` synthetic clicks
-  → confirm card → the site's own "Keep Trade" (no reload) with a narrated localStorage fallback.
-- 114 offline tests green (`npm test`), including driver tests against a jsdom FakeSite.
-- **`npm run test:e2e` (new, opt-in Playwright) PASSED against the live site** — the only
-  automated proof of the DOM layer. Boundary documented in `plan/TESTS.md`.
-- Latent poller bug fixed en route: writes now refresh the subscriber's diff baseline
-  (`acknowledgeExternalWrite`), so our own commits are never re-narrated later.
-- TradeTray shrunk to a status chip (validation verdict + sync state); the real builder is now
-  the draft's visible face.
+## Do not regress
+- No LLM / external AI API; never guess — everything applied is uniquely resolved; corrections
+  only via the "did you mean → yes" flow; commits/signings only via the confirmation card.
+- Templates-only narration (no raw JSON). No backend code (proxy = static rewrites).
+- Bridge never writes over schema-invalid stored values. Live/e2e never in default `npm test`.
 
 ## Not done / next
-- Vercel deploy + README demo link (config ready in `vercel.json`).
-- Phase B deep-test pass per `plan/TESTS.md` (edge cases 1–8 mostly have coverage now, but no
-  dedicated adversarial pass has been run).
-- Branch `feature/trade-chatbot` not pushed, no PR yet.
-
-## Key decisions (user-approved this session)
-- Target GUI = the REAL site's builder via same-origin DOM automation (supersedes the earlier
-  "puppeteering rejected" call — that predated the proxy; Phase 0 spike proved plain `.click()`
-  drives everything, no Radix in the flow).
-- Parsing stays rule-based (no LLM); two-team trades only; both flows kept (one-shot + multi-turn).
-- Verification via opt-in Playwright e2e; never in the default suite.
-
-## Fragile spots / do not regress
-- `siteDriver.ts` `ANCHOR` block = every text/structure anchor into the site's DOM. When the site
-  redeploys and e2e breaks, fix it THERE, guided by "hard-won real-DOM facts" in `plan/notes.md`
-  (document-swap click race → `clickUntil`; panel anchor = minimal `"Total: $"` container, NOT the
-  hint text, which disappears once a panel has assets; "Trading Out" is CSS-uppercased).
-- Chat draft is the single source of truth; builder replays are idempotent full resets
-  (last-writer-wins over manual builder clicks — documented, intentional).
-- Driver failures: fail-loud chat line + `siteSync:'failed'`; NEVER roll back chat state; commit
-  can never become impossible (localStorage fallback stays).
-- All previous do-not-regress rules hold (no LLM; clarify, never guess; templates only;
-  confirmation cards; schema-validated bridge writes; live/e2e never in default `npm test`).
+- Vercel deploy + README demo link (`vercel.json` ready).
+- Phase B adversarial deep-test pass per `plan/TESTS.md` (much is covered incidentally now).
+- Branch `feature/trade-chatbot` not pushed; no PR yet (~25 commits).
 
 ## Commands
-`npm run dev` → http://localhost:5173/app/ · `npm test` · `npm run test:live` ·
-`npm run test:e2e` (starts its own dev server; or `E2E_BASE_URL=http://localhost:<port>` to reuse)
+`npm run dev` → http://localhost:5173/app/ (or next free port; root serves the proxied site) ·
+`npm test` · `npm run test:live` · `npm run test:e2e` (starts its own dev server, or reuse one
+via `E2E_BASE_URL=http://localhost:<port>`)
