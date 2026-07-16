@@ -11,7 +11,13 @@ import {
   DriverError,
   draftToPlan,
   driverTiming,
+  hasSiteWindow,
   registerSiteWindow,
+  showPlayerOnSite,
+  showPlayersOnSite,
+  showSalaryCapOnSite,
+  showTeamOnSite,
+  showTeamsOnSite,
   syncBuilder,
 } from '../../src/services/siteDriver'
 import type { TradeDraft } from '../../src/types/domain'
@@ -137,6 +143,60 @@ describe('commitViaSiteButton', () => {
   it('times out with a DriverError when the button never appears', async () => {
     await applyPlanToBuilder(null) // empty builder → no Keep Trade button
     await expect(commitViaSiteButton()).rejects.toMatchObject({ step: 'find keep trade' })
+  })
+})
+
+describe('view navigation', () => {
+  const bos = { id: 2, abbreviation: 'BOS', name: 'Celtics' }
+
+  it('hasSiteWindow reflects registration', () => {
+    expect(hasSiteWindow()).toBe(true)
+    registerSiteWindow(null)
+    expect(hasSiteWindow()).toBe(false)
+  })
+
+  it('showTeamsOnSite navigates to the teams page', async () => {
+    await showTeamsOnSite()
+    expect(fake.route).toBe('/teams')
+  })
+
+  it('showTeamOnSite expands the team card until a roster player is visible', async () => {
+    await showTeamOnSite(bos, ['Jaylen Brown'])
+    expect(fake.route).toBe('/teams')
+    expect(fake.expandedTeam).toBe('BOS')
+    expect(fake.container.textContent).toContain('Jaylen Brown')
+  })
+
+  it('showPlayerOnSite searches and opens the player popup', async () => {
+    await showPlayerOnSite('Jordan Poole')
+    expect(fake.route).toBe('/players')
+    expect(fake.playerSearch).toBe('Jordan Poole')
+    expect(fake.openedPlayer).toBe('Jordan Poole')
+  })
+
+  it('showPlayersOnSite applies the Free Agents filter when asked', async () => {
+    await showPlayersOnSite(true)
+    expect(fake.route).toBe('/players')
+    expect(fake.freeAgentsFilter).toBe(true)
+  })
+
+  it('showSalaryCapOnSite navigates to the salary-cap page', async () => {
+    await showSalaryCapOnSite()
+    expect(fake.route).toBe('/salary-cap')
+  })
+
+  it('fails loudly with the step name when the target does not exist', async () => {
+    await expect(showTeamOnSite({ id: 9, abbreviation: 'XXX', name: 'Nowhere' }, ['Nobody'])).rejects.toMatchObject({
+      name: 'DriverError',
+      step: 'show XXX',
+    })
+  })
+
+  it('a view enqueued behind a builder replay runs after it (serialized)', async () => {
+    const [replay] = await Promise.all([syncBuilder(draftToPlan(draft, ctx)), showSalaryCapOnSite()])
+    expect(replay).toBe('applied')
+    expect(fake.sending.get('BOS')).toEqual(['Jaylen Brown', '2027 Rd1 — Own']) // replay landed…
+    expect(fake.route).toBe('/salary-cap') // …then the view navigated
   })
 })
 

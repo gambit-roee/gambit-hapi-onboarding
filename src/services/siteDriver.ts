@@ -18,7 +18,7 @@ export class DriverError extends Error {
   }
 }
 
-interface PlanTeam {
+export interface PlanTeam {
   id: number
   abbreviation: string
   name: string
@@ -75,8 +75,8 @@ export function registerSiteWindow(fn: (() => Window | null) | null): void {
 }
 
 // Text anchors reverse-engineered from the live site (bundle index-f37uXJQJ.js, verified by
-// the Phase 0 spike). If the site ships new markup, these break LOUDLY via DriverError —
-// this block is the single place to update.
+// the Phase 0 spike and the view-pages spike). If the site ships new markup, these break
+// LOUDLY via DriverError — this block is the single place to update.
 const ANCHOR = {
   standingsRecord: /\d+-\d+$/, // landing team buttons end in a W-L record
   selectTeam: /^select team/i, // empty-slot dropdown trigger
@@ -86,6 +86,8 @@ const ANCHOR = {
   // the validation strings ("New total: $…") can never match.
   panelMarker: 'Total: $',
   keepTrade: /keep trade/i, // the site's own commit button
+  playerSearch: 'input[placeholder^="Search players"]', // /players live-filter input
+  freeAgentsFilter: /^free agents$/i, // /players team-filter button
 }
 
 // Tests shorten these; production polls every 100ms up to 8s per step.
@@ -287,6 +289,120 @@ export async function commitViaSiteButton(): Promise<void> {
   await waitFor('commit applied', () => findButton(siteDocument(), ANCHOR.keepTrade) === null)
 }
 
+// --- View navigation: project chat read-queries onto the site's own pages. ---
+// (Read-only spike, 2026-07-16: header nav = plain <a href> links; /teams cards expand in
+// place on click; /players has a live "Search players..." input and clickable rows that open
+// a player-card popup, plus a "Free Agents" filter button.)
+
+export function hasSiteWindow(): boolean {
+  return getSiteWindow?.() != null
+}
+
+function currentPath(): string | null {
+  return getSiteWindow?.()?.location?.pathname ?? null
+}
+
+// SPA navigation by clicking the header link — no reload; the target page mounts fresh.
+async function navTo(path: string): Promise<void> {
+  if (currentPath() === path) return
+  await clickUntil(
+    `open ${path}`,
+    () => siteDocument().querySelector<HTMLElement>(`a[href="${path}"]`),
+    () => currentPath() === path,
+  )
+}
+
+// The clickable element for a piece of visible text: the minimal element containing it,
+// walked up to the nearest click target (button/row/anything cursor:pointer).
+function clickableFor(d: Document, text: string): HTMLElement | null {
+  const containing = [...d.querySelectorAll<HTMLElement>('*')].filter(
+    (el) =>
+      (el.textContent ?? '').includes(text) &&
+      ![...el.children].some((c) => (c.textContent ?? '').includes(text)),
+  )
+  for (const el of containing) {
+    let cursor: HTMLElement | null = el
+    for (let i = 0; i < 8 && cursor; i++) {
+      if (
+        cursor.matches('button, tr, [role="button"]') ||
+        getComputedStyle(cursor).cursor === 'pointer'
+      )
+        return cursor
+      cursor = cursor.parentElement
+    }
+  }
+  return null
+}
+
+// React-controlled inputs ignore plain value assignment — use the input realm's native
+// setter, then fire an 'input' event for React's delegated listener.
+function setNativeInput(input: HTMLInputElement, text: string): void {
+  const proto = input.ownerDocument.defaultView?.HTMLInputElement.prototype
+  const setter = proto ? Object.getOwnPropertyDescriptor(proto, 'value')?.set : undefined
+  if (setter) setter.call(input, text)
+  else input.value = text
+  input.dispatchEvent(new Event('input', { bubbles: true }))
+}
+
+async function doShowTeams(): Promise<void> {
+  await navTo('/teams')
+}
+
+async function doShowTeam(team: PlanTeam, probePlayers: string[]): Promise<void> {
+  await navTo('/teams')
+  await clickUntil(
+    `show ${team.abbreviation}`,
+    () => clickableFor(siteDocument(), team.name),
+    () => probePlayers.some((name) => (siteDocument().body.textContent ?? '').includes(name)),
+  )
+}
+
+async function doShowPlayers(freeAgentsOnly: boolean): Promise<void> {
+  await navTo('/players')
+  if (!freeAgentsOnly) return
+  const before = siteDocument().body.textContent ?? ''
+  await clickUntil(
+    'filter free agents',
+    () => allButtons(siteDocument()).find((b) => ANCHOR.freeAgentsFilter.test(textOf(b))),
+    () => (siteDocument().body.textContent ?? '') !== before, // player list/count re-rendered
+  )
+}
+
+async function doShowPlayer(playerName: string): Promise<void> {
+  await navTo('/players')
+  const input = await waitFor('player search box', () =>
+    siteDocument().querySelector<HTMLInputElement>(ANCHOR.playerSearch),
+  )
+  setNativeInput(input, playerName)
+  const before = occurrences(siteDocument().body, playerName)
+  // Clicking the filtered row opens the site's player-card popup (adds the name again).
+  await clickUntil(
+    `show ${playerName}`,
+    () => clickableFor(siteDocument(), playerName),
+    () => occurrences(siteDocument().body, playerName) > before,
+  )
+}
+
+async function doShowSalaryCap(): Promise<void> {
+  await navTo('/salary-cap')
+}
+
+export function showTeamsOnSite(): Promise<void> {
+  return enqueueSiteTask(doShowTeams)
+}
+export function showTeamOnSite(team: PlanTeam, probePlayers: string[]): Promise<void> {
+  return enqueueSiteTask(() => doShowTeam(team, probePlayers))
+}
+export function showPlayersOnSite(freeAgentsOnly: boolean): Promise<void> {
+  return enqueueSiteTask(() => doShowPlayers(freeAgentsOnly))
+}
+export function showPlayerOnSite(playerName: string): Promise<void> {
+  return enqueueSiteTask(() => doShowPlayer(playerName))
+}
+export function showSalaryCapOnSite(): Promise<void> {
+  return enqueueSiteTask(doShowSalaryCap)
+}
+
 // --- Synced-key marker: which draft shape the builder is known to reflect. ---
 // (JSON of TradeDraft.sides, or null for a clean builder.) The sync hook reads it to skip
 // redundant replays; the commit flow marks it clean because the site's own "Keep Trade"
@@ -302,10 +418,18 @@ export function getBuilderSyncedKey(): string | null {
   return builderSyncedKey
 }
 
-// --- Latest-wins serialization: one replay at a time; superseded plans are skipped. ---
+// --- Serialization: one driver task operates the iframe at a time. Builder replays are
+// latest-wins among themselves (superseded plans are skipped); view navigations always run.
 
 let latestTicket = 0
 let chain: Promise<unknown> = Promise.resolve()
+
+// Append a task to the driver chain (views, commits) — never skipped, just ordered.
+export function enqueueSiteTask<T>(task: () => Promise<T>): Promise<T> {
+  const run = chain.then(task)
+  chain = run.catch(() => {})
+  return run
+}
 
 export function syncBuilder(plan: BuilderPlan | null): Promise<'applied' | 'superseded'> {
   latestTicket += 1
