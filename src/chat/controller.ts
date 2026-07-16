@@ -7,7 +7,7 @@ import type { Dispatch } from 'react'
 import * as actions from '../actions/actionLayer'
 import type { Player, Team, TradeDraft } from '../types/domain'
 import type { AppEvent, AppState } from '../state/types'
-import { buildGazetteer, type Resolution } from './gazetteer'
+import { buildGazetteer, normalize, type Resolution } from './gazetteer'
 import { parseMessage, type ParsedIntent, type PickPhrase } from './nlu'
 import * as templates from './templates'
 
@@ -148,27 +148,37 @@ async function handleProposeTrade(
   dispatch: Dispatch<AppEvent>,
   state: AppState,
   parsed: Extract<ParsedIntent, { intent: 'propose_trade' }>,
+  text: string,
 ): Promise<void> {
   if (state.tradeDraft) {
     bot(dispatch, 'A trade is already in progress — "clear the trade" first to start a new one.')
     return
   }
   const problems: string[] = []
+  // Phrases with exactly ONE plausible candidate are auto-correctable: if every problem is
+  // like that, we offer one combined "did you mean …?" instead of a per-phrase list.
+  const fixes: { raw: string; full: string }[] = []
+  let unfixable = false
 
   // Named teams (either may be absent — then inferred from asset ownership below).
   const namedTeams: Team[] = []
   for (const res of [parsed.teamA, parsed.teamB]) {
     if (!res) continue
     if (res.status === 'found') namedTeams.push(res.entity)
-    else if (res.status === 'ambiguous')
+    else if (res.status === 'ambiguous') {
       problems.push(
         `more than one team matches — did you mean: ${res.candidates.map(templates.teamLabel).join(', ')}?`,
       )
-    else if (res.suggestions.length > 0)
+      unfixable = true
+    } else if (res.suggestions.length > 0) {
       problems.push(
         `I couldn't identify one of the teams — did you mean ${res.suggestions.map(templates.teamLabel).join(' or ')}?`,
       )
-    else problems.push("I couldn't identify one of the teams.")
+      unfixable = true
+    } else {
+      problems.push("I couldn't identify one of the teams.")
+      unfixable = true
+    }
   }
 
   // Players: every phrase must resolve uniquely to a tradable (non-free-agent) player.
@@ -181,16 +191,25 @@ async function handleProposeTrade(
     }
     const r = asset.player
     if (r.status === 'found') {
-      if (r.entity.signingStatus === 'free-agent')
+      if (r.entity.signingStatus === 'free-agent') {
         problems.push(`${r.entity.name} is a free agent — free agents can't be traded.`)
-      else resolvedPlayers.push(r.entity)
-    } else if (r.status === 'ambiguous')
+        unfixable = true
+      } else resolvedPlayers.push(r.entity)
+    } else if (r.status === 'ambiguous') {
       problems.push(
         `"${asset.raw}" matches several players: ${r.candidates.map((p) => p.name).join(', ')} — use the full name.`,
       )
-    else if (r.suggestions.length > 0)
+      unfixable = true
+    } else if (r.suggestions.length === 1) {
+      problems.push(`"${asset.raw}" — did you mean ${r.suggestions[0].name}?`)
+      fixes.push({ raw: asset.raw, full: r.suggestions[0].name })
+    } else if (r.suggestions.length > 1) {
       problems.push(`"${asset.raw}" — did you mean ${r.suggestions.map((p) => p.name).join(' or ')}?`)
-    else problems.push(`"${asset.raw}" — I couldn't find a player by that name.`)
+      unfixable = true
+    } else {
+      problems.push(`"${asset.raw}" — I couldn't find a player by that name.`)
+      unfixable = true
+    }
   }
 
   // The named teams plus the resolved players' owners must come out to exactly two teams.
@@ -243,6 +262,15 @@ async function handleProposeTrade(
   }
 
   if (problems.length > 0 || !teamPair) {
+    // Every problem has exactly one plausible fix → offer the corrected sentence whole,
+    // acceptable with a plain "yes". Still a clarification, never an applied guess.
+    if (!unfixable && fixes.length > 0) {
+      let corrected = normalize(text.replace(/,/g, ' and '))
+      for (const fix of fixes) corrected = corrected.replace(fix.raw, fix.full)
+      bot(dispatch, `Did you mean: "${corrected}"? Reply "yes" to use it, or resend with full names.`)
+      dispatch({ type: 'SUGGESTION_OFFERED', corrected })
+      return
+    }
     bot(
       dispatch,
       [
@@ -301,12 +329,33 @@ function pickNameLookup(state: AppState): (id: number) => string {
   }
 }
 
+const AFFIRMATIONS = ['yes', 'yep', 'yeah', 'y', 'ok', 'okay', 'sure', 'correct', 'right']
+
 export async function handleUserMessage(
   text: string,
   state: AppState,
   dispatch: Dispatch<AppEvent>,
 ): Promise<void> {
   dispatch({ type: 'USER_MESSAGE', text })
+  // An outstanding "did you mean …?" is consumed by exactly one reply: "yes" runs the
+  // corrected sentence; anything else discards the offer and is processed normally.
+  if (state.pendingSuggestion) {
+    const corrected = state.pendingSuggestion
+    dispatch({ type: 'SUGGESTION_CLEARED' })
+    if (AFFIRMATIONS.includes(normalize(text))) {
+      bot(dispatch, `Okay — using: "${corrected}"`)
+      await processMessage(corrected, { ...state, pendingSuggestion: null }, dispatch)
+      return
+    }
+  }
+  await processMessage(text, state, dispatch)
+}
+
+async function processMessage(
+  text: string,
+  state: AppState,
+  dispatch: Dispatch<AppEvent>,
+): Promise<void> {
   const gazetteer = buildGazetteer(state.players, state.teams)
   const parsed = parseMessage(text, gazetteer)
 
@@ -383,7 +432,7 @@ export async function handleUserMessage(
     }
 
     case 'propose_trade':
-      await handleProposeTrade(dispatch, state, parsed)
+      await handleProposeTrade(dispatch, state, parsed, text)
       return
 
     case 'add_asset': {

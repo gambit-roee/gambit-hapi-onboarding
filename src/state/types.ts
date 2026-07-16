@@ -134,6 +134,10 @@ export type AppEvent =
     }
   | { type: 'TRADE_VALIDATED'; result: TradeValidationResult; source: ActionSource }
   | { type: 'TRADE_CLEARED'; source: ActionSource }
+  // A "did you mean …?" offer: the corrected sentence the user can accept by replying "yes".
+  // Cleared by ANY next message (accepting runs it; anything else discards it).
+  | { type: 'SUGGESTION_OFFERED'; corrected: string }
+  | { type: 'SUGGESTION_CLEARED' }
   // Projection of the draft into the real site's trade builder (siteDriver). Failure is
   // fail-loud: the reducer appends a visible error line; chat state itself never rolls back.
   | { type: 'SITE_BUILDER_SYNC_STARTED' }
@@ -156,6 +160,8 @@ export interface AppState {
   messages: ChatMessage[]
   // Whether the real site's trade builder currently reflects the draft (siteDriver replay).
   siteSync: 'synced' | 'syncing' | 'failed'
+  // Outstanding "did you mean …?" corrected sentence, accepted by replying "yes".
+  pendingSuggestion: string | null
 }
 
 export const initialState: AppState = {
@@ -171,4 +177,5 @@ export const initialState: AppState = {
   pendingAction: null,
   messages: [],
   siteSync: 'synced',
+  pendingSuggestion: null,
 }

@@ -7,7 +7,7 @@ import { handleUserMessage } from '../../src/chat/controller'
 import { API_BASE } from '../../src/services/bballGmClient'
 import { initialState, type AppEvent, type AppState } from '../../src/state/types'
 import { server } from '../mocks/server'
-import { allPlayers, allTeams, makePick, players, salaryCapFixture } from '../fixtures'
+import { allPlayers, allTeams, makePick, makePlayer, players, salaryCapFixture } from '../fixtures'
 
 beforeAll(() => server.listen({ onUnhandledRequest: 'error' }))
 afterEach(() => server.resetHandlers())
@@ -299,6 +299,71 @@ describe('handleUserMessage', () => {
       const reply = events[1]
       expect(reply.type).toBe('BOT_MESSAGE')
       if (reply.type === 'BOT_MESSAGE') expect(reply.text).toContain('already in progress')
+    })
+  })
+
+  describe('intuitive names + "did you mean" accept flow', () => {
+    it('resolves last-name-only trades when each name is unique', async () => {
+      const { events, dispatch } = capture()
+      await handleUserMessage('trade brown for paul', loaded, dispatch)
+      const proposed = events[1]
+      expect(proposed.type).toBe('TRADE_PROPOSED')
+      if (proposed.type === 'TRADE_PROPOSED') {
+        expect(proposed.summary).toContain('Jaylen Brown')
+        expect(proposed.summary).toContain('Chris Paul')
+      }
+    })
+
+    it('offers ONE combined corrected sentence when every failing name has a single candidate', async () => {
+      const { events, dispatch } = capture()
+      await handleUserMessage('trade brown for pual', loaded, dispatch)
+      expect(events.map((e) => e.type)).toEqual(['USER_MESSAGE', 'BOT_MESSAGE', 'SUGGESTION_OFFERED'])
+      const [, reply, offered] = events
+      if (reply.type === 'BOT_MESSAGE') {
+        expect(reply.text).toContain('Did you mean')
+        expect(reply.text).toContain('Chris Paul')
+      }
+      if (offered.type === 'SUGGESTION_OFFERED') {
+        expect(offered.corrected).toBe('trade brown for Chris Paul')
+      }
+      expect(events.some((e) => e.type === 'TRADE_PROPOSED')).toBe(false) // nothing applied
+    })
+
+    it('replying "yes" runs the corrected sentence (and only then proposes)', async () => {
+      const state: AppState = { ...loaded, pendingSuggestion: 'trade brown for Chris Paul' }
+      const { events, dispatch } = capture()
+      await handleUserMessage('yes', state, dispatch)
+      expect(events.map((e) => e.type)).toEqual([
+        'USER_MESSAGE',
+        'SUGGESTION_CLEARED',
+        'BOT_MESSAGE', // "Okay — using: …"
+        'TRADE_PROPOSED',
+        'TRADE_VALIDATED',
+      ])
+    })
+
+    it('any other reply discards the offer and is processed normally', async () => {
+      const state: AppState = { ...loaded, pendingSuggestion: 'trade brown for Chris Paul' }
+      const { events, dispatch } = capture()
+      await handleUserMessage('show teams', state, dispatch)
+      expect(events[1]).toMatchObject({ type: 'SUGGESTION_CLEARED' })
+      expect(events[2]).toMatchObject({ type: 'BOT_MESSAGE' }) // the standings, not a trade
+      expect(events.some((e) => e.type === 'TRADE_PROPOSED')).toBe(false)
+    })
+
+    it('keeps the candidate list (no yes-flow) when a name is ambiguous', async () => {
+      const george = makePlayer({ id: 99001, name: 'Paul George', teamId: 2, teamName: 'Celtics', teamAbbreviation: 'BOS' })
+      const state: AppState = { ...loaded, players: [...allPlayers, george] }
+      const { events, dispatch } = capture()
+      await handleUserMessage('trade brown for paul', state, dispatch)
+      expect(events.map((e) => e.type)).toEqual(['USER_MESSAGE', 'BOT_MESSAGE'])
+      const reply = events[1]
+      if (reply.type === 'BOT_MESSAGE') {
+        expect(reply.text).toContain('matches several players')
+        expect(reply.text).toContain('Chris Paul')
+        expect(reply.text).toContain('Paul George')
+      }
+      expect(events.some((e) => e.type === 'SUGGESTION_OFFERED')).toBe(false)
     })
   })
 

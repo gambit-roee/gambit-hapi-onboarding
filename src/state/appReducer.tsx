@@ -127,6 +127,10 @@ export function appReducer(state: AppState, event: AppEvent): AppState {
     }
     case 'TRADE_CLEARED':
       return { ...state, tradeDraft: null, messages: withNarration(state, event) }
+    case 'SUGGESTION_OFFERED':
+      return { ...state, pendingSuggestion: event.corrected }
+    case 'SUGGESTION_CLEARED':
+      return { ...state, pendingSuggestion: null }
     case 'SITE_BUILDER_SYNC_STARTED':
       return { ...state, siteSync: 'syncing' }
     case 'SITE_BUILDER_SYNCED':
