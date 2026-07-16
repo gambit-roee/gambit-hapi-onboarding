@@ -1,9 +1,17 @@
 # Trade Machine Chatbot
 
 A chatbot that operates the **real** [bball-gm.com](https://bball-gm.com) NBA trade machine. The
-actual site renders in the page; a chat sidebar drives it — build and validate trades, sign free
-agents, commit trades — and everything you do on the site itself gets narrated back into the chat
-feed. Full architecture and decisions: [`plan/notes.md`](./plan/notes.md).
+actual site renders in the page; a chat sidebar drives it — describe a whole trade in one
+sentence and watch the site's own trade builder fill itself in, validate it against the real CBA
+engine, sign free agents, commit trades — and everything you do on the site itself gets narrated
+back into the chat feed. Full architecture and decisions: [`plan/notes.md`](./plan/notes.md).
+
+```
+you:  trade Mitchell Robinson to the Lakers for Quentin Grimes
+      → the real trade builder selects both teams and clicks both players in, live
+      → the site shows its own Trade Valid/Invalid verdict; the chat reports the CBA result
+you:  commit the trade        (confirmation card → the site's own "Keep Trade" button)
+```
 
 ## Running Locally
 ```
@@ -19,18 +27,23 @@ localStorage**, not on a server. localStorage is origin-scoped, so we serve the 
 our own origin — Vite's dev proxy locally, [Vercel rewrites](./vercel.json) in production; still
 zero backend code. Then:
 
-- The site runs in an iframe sharing our localStorage.
-- **Chat → site**: chat validates trades against the real `/trades/validate` CBA engine, then
-  writes commits/signings using the site's own (versioned) localStorage schemas and reloads the
-  iframe — the real UI shows the change. Every write validates the stored shape first and fails
-  loud on a mismatch rather than corrupting the site's data.
+- The site runs in an iframe sharing our localStorage **and our DOM access**.
+- **Chat → site (drafts)**: every change to the chat's trade draft is replayed into the real
+  site's own trade builder by `src/services/siteDriver.ts` — synthetic clicks on the site's team
+  selectors and roster rows, verified step by step, fail-loud on any drift. The site itself
+  auto-validates what gets clicked in.
+- **Chat → site (commits)**: confirming the commit card clicks the site's own "Keep Trade"
+  button — the site updates live, no reload. If its DOM has drifted, the chat falls back to
+  writing the site's (versioned) localStorage schemas and reloading, and says so. Every stored
+  write validates the existing shape first rather than corrupting the site's data.
 - **Site → chat**: a poller diffs the site's localStorage and narrates actions you perform in the
-  real UI into the chat feed.
-- The in-progress draft is shown in a live overlay tray floated over the site (it only exists on
-  the site once committed).
+  real UI into the chat feed (and stays quiet about writes the chat itself caused).
+- A slim status chip floats over the site showing the validation verdict and whether the builder
+  projection is in sync. The chat draft is the source of truth; chat replays win over manual
+  builder clicks.
 
-If the site ever ships a `storage`-event listener or postMessage API, the same bridge upgrades to
-fully-native live updates (no reload) — see `src/services/siteBridge.ts`.
+If the site ever ships a `storage`-event listener or postMessage API, the same bridge upgrades
+further — see `src/services/siteBridge.ts`.
 
 ## Architecture Overview
 - **React + TypeScript + Vite**, no backend (the "proxy" is static rewrite config)
@@ -38,15 +51,19 @@ fully-native live updates (no reload) — see `src/services/siteBridge.ts`.
   bridge
 - **NLU**: rule-based (keyword matching + a gazetteer of real player/team names built from the API
   at load time) — no LLM, no external AI API; anything ambiguous becomes a clarification question,
-  never a guess
+  never a guess. Full-trade sentences parse in one shot ("trade X and a 2027 first to Boston for
+  Y"), all-or-nothing: if any name fails to resolve, nothing is applied and one message lists
+  every problem. The incremental flow (start/add/remove) still works alongside it
 - **Guardrails**: state-changing actions (sign, commit trade) always go through an explicit
   confirmation card — never free-text "yes" — and re-check state at confirm time
 - Full details, all decisions, and rationale: see [`plan/notes.md`](./plan/notes.md)
 
 ## Testing
 ```
-npm test        # offline suite (MSW-mocked API, in-memory localStorage) — deterministic
-npm run test:live  # opt-in live end-to-end session against the real bball-gm.com API
+npm test           # offline suite (MSW-mocked API, in-memory localStorage) — deterministic
+npm run test:live  # opt-in live end-to-end session against the real bball-gm.com API (jsdom)
+npm run test:e2e   # opt-in Playwright e2e: real browser, real site — the only automated proof
+                   # of the DOM-automation layer (see plan/TESTS.md for the boundary)
 ```
 
 ## Demo

@@ -6,6 +6,49 @@
 > section. Note: the "DOM puppeteering rejected" line below is superseded (it predated the
 > same-origin proxy; a fresh bundle spike showed the builder is drivable — see the steering plan).
 
+## 2026-07-16 One-shot NL → real-builder pivot: IMPLEMENTED (all phases; e2e passing)
+
+The full steering plan (`plan/PIVOT_STEERING_PLAN.md`) is implemented and verified end-to-end in a
+real browser: one sentence ("trade X to the Lakers for Y") → `propose_trade` parse → atomic
+`TRADE_PROPOSED` draft + auto-validate → `useSiteBuilderSync` replays the draft into the REAL
+site's trade builder (iframe DOM clicks) → confirm card → native "Keep Trade" commit, no reload.
+
+Architecture landed:
+- `src/chat/nlu.ts` — `tryParsePropose` grammar (P1 `<team> trades X to <team> for Y`, P2 team
+  inferred, P3 both inferred); relaxed `detectPick` (fires on "a 2027 first" without "pick").
+- `src/chat/controller.ts` — `handleProposeTrade`: ALL-OR-NOTHING resolution (any failing phrase →
+  one combined clarification, nothing dispatched), fact-based routing (asset joins its real
+  owner's side), teams = named ∪ owners and must equal exactly 2, free agents refused; then
+  auto-`validateTradeDraft`.
+- `src/services/siteDriver.ts` — the projection driver: pure `draftToPlan` (players by exact name;
+  picks by `"<year> Rd<round> — <Own|origin>"` label), `applyPlanToBuilder` = reset (in-place
+  navigation to `/`) + replay with per-step `waitFor` verification, `commitViaSiteButton`,
+  latest-wins `syncBuilder` queue, `DriverError{step}` fail-loud + one cleanup reset. Text anchors
+  centralized in one `ANCHOR` block.
+- `src/state/useSiteBuilderSync.ts` — state subscriber (NOT per-action wiring) watching
+  `tradeDraft.sides`, 250ms debounce; `siteSync: synced|syncing|failed` in app state; failures
+  append a visible error line, never roll back chat state. Last-writer-wins over manual builder
+  clicks (documented non-goal: no read-back of the site's in-memory draft).
+- Commit (`actionLayer.confirmPendingCommit`, now async): stale-draft guard unchanged → replay →
+  click the site's own "Keep Trade" → `siteBridge.acknowledgeExternalWrite()` re-baselines the
+  poller (also fixed a latent bug: `writeKey` refreshed the raw snapshot but not the subscriber's
+  diff baseline, so a later genuine change would have re-narrated our own write) → NO reload.
+  On `DriverError`: falls back to the schema-validated `applyTradeToSite` + reload, narrated.
+
+Hard-won real-DOM facts (from making the Playwright e2e pass — update `ANCHOR` if the site ships
+new markup):
+- The reset navigation swaps the iframe document mid-step; a click found on the OLD document
+  silently does nothing. Fix: `clickUntil` (click → verify effect → re-find + re-click).
+- The per-panel "Click players to add to trade" hint DISAPPEARS once that panel has assets — do
+  not anchor panels on it. Panel anchor = minimal element containing `"Total: $"` (case-sensitive;
+  "New total: $…" must not match), expanded to the largest ancestor with exactly one such marker.
+- "TRADING OUT" is CSS uppercase; the text is "Trading Out".
+
+Verification: 114 offline tests (incl. driver tests against a jsdom FakeSite that mimics the
+recorded interaction contract) + `npm run test:e2e` (opt-in Playwright, real browser + real site
+through the dev proxy) — passing 2026-07-16. jsdom can NOT verify the real DOM contract; only the
+e2e can (see TESTS.md).
+
 ## 2026-07-16 Phase 0 spike: the real builder IS drivable with synthetic events (verified headless)
 
 Method: Playwright (headless Chromium) against the dev proxy, but **all interactions dispatched via

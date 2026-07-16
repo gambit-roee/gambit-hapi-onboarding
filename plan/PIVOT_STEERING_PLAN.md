@@ -204,9 +204,17 @@ values; live/e2e tests never in the default suite.
       flow; plain `.click()` drives team selection (standings buttons + custom dropdown), roster
       row toggles, and "Keep Trade" (no dialog, live update, no reload). Full findings in
       `plan/notes.md` "Phase 0 spike" section.
-- [ ] Phase 1 — propose_trade grammar
-- [ ] Phase 2 — controller/reducer one-shot flow
-- [ ] Phase 3 — siteDriver
-- [ ] Phase 4 — sync wiring + TradeTray chip
-- [ ] Phase 5 — native commit
-- [ ] Phase 6 — Playwright e2e + docs
+- [x] Phase 1 — propose_trade grammar (P1/P2/P3 + relaxed detectPick; non-regression green)
+- [x] Phase 2 — controller/reducer one-shot flow (all-or-nothing, fact-based routing,
+      auto-validate; independently shippable and committed as such)
+- [x] Phase 3 — siteDriver (draftToPlan + replay + Keep Trade + latest-wins; offline tests run
+      against a jsdom FakeSite implementing the recorded contract)
+- [x] Phase 4 — sync wiring (useSiteBuilderSync state subscriber, siteSync state) + TradeTray
+      shrunk to a status chip
+- [x] Phase 5 — native commit (site's own "Keep Trade", no reload) + acknowledgeExternalWrite
+      poller re-baseline + localStorage fallback (narrated)
+- [x] Phase 6 — Playwright e2e `npm run test:e2e` PASSING against the real site (2026-07-16);
+      docs updated (notes.md implementation section, TESTS.md boundary, README)
+
+**Outcome:** the target UX works end-to-end. Real-DOM lessons that weren't in the spike are
+recorded in `plan/notes.md` ("hard-won real-DOM facts") — read them before touching `ANCHOR`.
