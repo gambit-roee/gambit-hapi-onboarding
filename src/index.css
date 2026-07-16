@@ -2,6 +2,12 @@
   box-sizing: border-box;
 }
 
+html,
+body,
+#root {
+  height: 100%;
+}
+
 body {
   margin: 0;
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
@@ -10,53 +16,22 @@ body {
 }
 
 .layout {
-  min-height: 100vh;
-  padding-right: 400px; /* room for the docked chat widget */
-}
-
-.app-header {
   display: flex;
-  align-items: baseline;
-  gap: 12px;
-  padding: 16px 24px;
-  background: #fff;
-  border-bottom: 1px solid #e0e2e6;
+  height: 100vh;
 }
 
-.app-header h1 {
-  margin: 0;
-  font-size: 20px;
+/* The real bball-gm.com, full-bleed */
+.site-area {
+  position: relative;
+  flex: 1;
+  min-width: 0;
 }
 
-.panels {
-  display: grid;
-  grid-template-columns: 340px 1fr;
-  gap: 16px;
-  padding: 16px 24px;
-  align-items: start;
-}
-
-.panels-col {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-
-.panel {
-  background: #fff;
-  border: 1px solid #e0e2e6;
-  border-radius: 8px;
-  padding: 16px;
-}
-
-.panel h2 {
-  margin: 0 0 10px;
-  font-size: 15px;
-}
-
-.panel h3 {
-  margin: 0 0 6px;
-  font-size: 13px;
+.site-frame {
+  width: 100%;
+  height: 100%;
+  border: none;
+  display: block;
 }
 
 .muted {
@@ -64,17 +39,8 @@ body {
   font-size: 13px;
 }
 
-.tag {
-  font-size: 11px;
-  background: #eef2ff;
-  color: #4338ca;
-  border-radius: 4px;
-  padding: 1px 6px;
-}
-
-select,
-input,
-button {
+button,
+input {
   font: inherit;
   padding: 6px 10px;
   border: 1px solid #cbd0d6;
@@ -95,115 +61,76 @@ button:disabled {
   cursor: default;
 }
 
-.roster-list {
-  list-style: none;
-  margin: 10px 0 0;
-  padding: 0;
-  max-height: 60vh;
-  overflow-y: auto;
+/* Live draft tray floated over the site (parent-side overlay, none of the site's DOM) */
+.trade-tray {
+  position: absolute;
+  left: 16px;
+  bottom: 16px;
+  max-width: min(560px, calc(100% - 32px));
+  background: rgba(17, 24, 39, 0.94);
+  color: #f9fafb;
+  border-radius: 10px;
+  padding: 12px 14px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  font-size: 13px;
 }
 
-.roster-list li {
+.tray-header {
   display: flex;
-  justify-content: space-between;
   align-items: center;
-  gap: 8px;
-  padding: 5px 0;
-  border-bottom: 1px solid #f0f1f3;
-  font-size: 14px;
-}
-
-.roster-list button {
-  padding: 2px 8px;
-  font-size: 12px;
-  white-space: nowrap;
-}
-
-.trade-start {
-  display: flex;
-  gap: 8px;
+  gap: 10px;
   flex-wrap: wrap;
+  margin-bottom: 8px;
 }
 
-.trade-sides {
+.tray-badge {
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #374151;
+}
+
+.tray-badge.ok {
+  background: #065f46;
+}
+
+.tray-badge.bad {
+  background: #7f1d1d;
+}
+
+.tray-sides {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 12px;
+  gap: 14px;
 }
 
-.trade-side ul {
+.tray-side h4 {
+  margin: 0 0 4px;
+  font-size: 12px;
+}
+
+.tray-side ul {
   list-style: none;
   margin: 0;
   padding: 0;
-  font-size: 14px;
 }
 
-.trade-side li {
+.tray-side li {
   display: flex;
   justify-content: space-between;
-  align-items: center;
-  gap: 8px;
-  padding: 3px 0;
-}
-
-.trade-side li button {
-  padding: 0 7px;
-  font-size: 13px;
-  line-height: 1.4;
-}
-
-.trade-actions {
-  display: flex;
-  gap: 8px;
-  margin-top: 12px;
-}
-
-.validation {
-  margin-top: 12px;
-  padding: 10px 12px;
-  border-radius: 6px;
-  font-size: 13px;
-}
-
-.validation.ok {
-  background: #ecfdf5;
-  border: 1px solid #a7f3d0;
-}
-
-.validation.bad {
-  background: #fef2f2;
-  border: 1px solid #fecaca;
-}
-
-.validation ul {
-  margin: 6px 0 0;
-  padding-left: 18px;
-}
-
-.cap-grid {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
   gap: 10px;
-  margin: 0;
+  padding: 2px 0;
 }
 
-.cap-grid dt {
+.tray-side .muted {
+  color: #9ca3af;
   font-size: 12px;
-  color: #6b7280;
 }
 
-.cap-grid dd {
-  margin: 0;
-  font-weight: 600;
-}
-
-/* Chat widget: docked to the right edge, full height */
+/* Chat widget: right-hand column */
 .chat-widget {
-  position: fixed;
-  top: 0;
-  right: 0;
-  bottom: 0;
   width: 384px;
+  flex-shrink: 0;
   display: flex;
   flex-direction: column;
   background: #fff;
@@ -327,21 +254,14 @@ button:disabled {
   color: #b91c1c;
 }
 
-@media (max-width: 1100px) {
+@media (max-width: 900px) {
   .layout {
-    padding-right: 0;
-    padding-bottom: 420px;
-  }
-
-  .panels {
-    grid-template-columns: 1fr;
+    flex-direction: column;
   }
 
   .chat-widget {
-    top: auto;
-    left: 0;
     width: 100%;
-    height: 400px;
+    height: 45vh;
     border-left: none;
     border-top: 1px solid #e0e2e6;
   }

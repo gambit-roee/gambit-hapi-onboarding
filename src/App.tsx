@@ -1,18 +1,54 @@
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import { loadInitialData } from './actions/actionLayer'
 import { ChatWidget } from './components/ChatWidget'
-import { Roster } from './components/Roster'
-import { SalaryCapView } from './components/SalaryCapView'
-import { TradeBuilder } from './components/TradeBuilder'
+import { SiteFrame } from './components/SiteFrame'
+import { TradeTray } from './components/TradeTray'
+import { applySiteStateToPlayers, readSiteState, subscribeSiteChanges } from './services/siteBridge'
+import { teamLabel } from './chat/templates'
 import { AppProvider, useAppDispatch, useAppState } from './state/appReducer'
 
 function AppShell() {
   const state = useAppState()
   const dispatch = useAppDispatch()
+  const stateRef = useRef(state)
+  stateRef.current = state
 
   useEffect(() => {
     void loadInitialData(dispatch)
   }, [dispatch])
+
+  // Narrate changes the user makes directly in the real site's UI (site → chat sync).
+  useEffect(() => {
+    if (state.loading) return
+    return subscribeSiteChanges(
+      (changes) => {
+        const current = stateRef.current
+        let effectivePlayers = current.players
+        try {
+          effectivePlayers = applySiteStateToPlayers(
+            current.basePlayers,
+            current.teams,
+            readSiteState(),
+          )
+        } catch {
+          // schema mismatch — keep the previous view; the poller already reported it
+        }
+        dispatch({
+          type: 'SITE_CHANGED',
+          descriptions: changes.map((c) => c.description),
+          effectivePlayers,
+        })
+      },
+      {
+        teamLabel: (id) => {
+          const team = stateRef.current.teams.find((t) => t.id === id)
+          return team ? teamLabel(team) : `team #${id}`
+        },
+        playerLabel: (id) =>
+          stateRef.current.players.find((p) => p.id === id)?.name ?? `player #${id}`,
+      },
+    )
+  }, [dispatch, state.loading])
 
   if (state.loading) return <div className="center-note">Loading league data from bball-gm.com…</div>
   if (state.loadError)
@@ -26,16 +62,9 @@ function AppShell() {
 
   return (
     <div className="layout">
-      <header className="app-header">
-        <h1>Trade Machine</h1>
-        <span className="muted">bball-gm.com · season 2026-27</span>
-      </header>
-      <main className="panels">
-        <Roster />
-        <div className="panels-col">
-          <TradeBuilder />
-          <SalaryCapView />
-        </div>
+      <main className="site-area">
+        <SiteFrame />
+        <TradeTray />
       </main>
       <ChatWidget />
     </div>
