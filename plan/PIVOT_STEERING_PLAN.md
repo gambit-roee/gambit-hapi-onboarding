@@ -200,7 +200,10 @@ values; live/e2e tests never in the default suite.
 ## Status
 
 - [x] Phase D — docs (this file, END_OF_SESSION, notes.md pointer)
-- [ ] Phase 0 — browser spike
+- [x] Phase 0 — browser spike — **SUCCESS, kill-switch not needed**: no Radix in the builder
+      flow; plain `.click()` drives team selection (standings buttons + custom dropdown), roster
+      row toggles, and "Keep Trade" (no dialog, live update, no reload). Full findings in
+      `plan/notes.md` "Phase 0 spike" section.
 - [ ] Phase 1 — propose_trade grammar
 - [ ] Phase 2 — controller/reducer one-shot flow
 - [ ] Phase 3 — siteDriver

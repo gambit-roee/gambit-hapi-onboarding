@@ -6,6 +6,42 @@
 > section. Note: the "DOM puppeteering rejected" line below is superseded (it predated the
 > same-origin proxy; a fresh bundle spike showed the builder is drivable — see the steering plan).
 
+## 2026-07-16 Phase 0 spike: the real builder IS drivable with synthetic events (verified headless)
+
+Method: Playwright (headless Chromium) against the dev proxy, but **all interactions dispatched via
+`page.evaluate` with plain untrusted JS** — the exact privilege level our parent-frame `siteDriver`
+has. Playwright was only the harness/observer. Verified end-to-end: teams → players → auto-validate
+("TRADE VALID") → "Keep Trade" → localStorage write + live re-render, **no reload**.
+
+Findings (all verified, bundle `index-f37uXJQJ.js`):
+1. **No Radix in the trade-builder flow at all** — the "DOM puppeteering rejected" concern is void.
+   Everything is plain `<button>` elements and plain `.click()` works everywhere.
+2. **Team selection, two entry points:** on the landing state, each team in the standings columns is
+   a button (text like `2BOSBoston Celtics56-26` — match: contains abbrev + trailing `\d+-\d+`).
+   Once a slot is filled, empty slots render a custom dropdown: trigger button with text
+   `Select team…` inside a `div.relative`; clicking it appends a `div.absolute` menu (plus a
+   `div.fixed.inset-0` backdrop) containing one button per team — click to select.
+3. **Roster rows are buttons.** Leaf element with exact text = player name; closest `button`
+   ancestor is the toggle. Clicking toggles the player in/out (checkbox + a chip in the panel's
+   "TRADING OUT" strip). Pick rows: same, text format `"<year> Rd<round> — <origin>"` where origin
+   is `Own` or a team nickname (e.g. `2028 Rd1 — 76ers`, `2031 Rd1 — Own`), with condition badges
+   (Swap / Top-8 protected / Frozen (Stepien rule)) as siblings.
+4. **Auto-validation:** banner text `TRADE VALID` / `Trade Invalid` (regex `/Trade Valid|Trade
+   Invalid/i` on body text works); action row shows `Add Team / Share / Recap / Keep Trade`.
+5. **"Keep Trade" commit:** immediate — NO confirmation dialog on the site. Writes
+   `committed-trades:v1` (verified: `{"playerTeam":{"17297":14,"17342":2},"pickTeam":{}}`) and
+   re-renders live: rosters swap, totals update, trade selection clears, teams stay selected, a
+   `RESET MOVES` button appears in the header. **No reload needed.**
+6. **Reset affordances:** an `✕` button beside each selected team header (clears the slot);
+   `RESET MOVES` (header) clears all committed moves. Driver reset strategy: click each slot's `✕`
+   (falls back to iframe reload if anchors drift).
+7. Useful waitFor anchors: `Select team…` trigger; per-panel hint `Click players to add to trade`;
+   player-name leaf nodes; the verdict banner; TRADING OUT chips.
+
+Consequence for the steering plan (`plan/PIVOT_STEERING_PLAN.md`): Phase 3's driver needs no
+pointer-event sequences or keyboard fallbacks — plain `.click()` + text anchors + waitFor. The
+kill-switch is NOT needed. Phase 5's native commit is confirmed viable (and dialog-free).
+
 ## 2026-07-16 Pivot: chat + the REAL site (supersedes the replica-UI presentation layer)
 
 The user's requirement: the chat must operate the actual bball-gm.com website with visible
