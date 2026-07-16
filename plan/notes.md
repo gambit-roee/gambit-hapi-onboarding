@@ -67,6 +67,28 @@ value setter + `input` event), clickable `<tr>` rows opening a player-card popup
   the whole ~3MB bundle through the proxy and can exceed the 8s step budget — every drive now
   waits for the header nav to exist before operating. (Found via a failing e2e, not offline tests.)
 
+### Same-day follow-up 3: conversational trade context (bare names follow the conversation)
+User flow: "trade" opens the trade machine; then "poole and jokic" means trade assets; outside
+a trade, a bare "jordan poole" means "show me this player".
+- **Context rule**: trade context = `state.chatFocus === 'trade' || tradeDraft !== null`.
+  Entered by bare "trade" (`TRADE_MACHINE_OPENED`, narrated once) or any draft; exited by
+  clear/commit (reducer resets `chatFocus`). Views do NOT exit it; "who is X" works anywhere.
+- **open_trade token rule** (nlu): inside the trade block, fires iff EVERY token is in
+  `OPEN_TRADE_FILLER` (trade/trades/trading/machine/the/a/an/open/new/up/window/builder/please)
+  — so "trade", "trade machine", "new trade" open it, while show/clear/commit/start/proposals
+  keep their intents.
+- **entity_mention** (nlu, final fallback before `unknown`): message splits on and/commas into
+  short phrases (players/teams ≤3 tokens; pick phrases ≤6; fuzzy-only phrases count only at
+  ≤2 tokens; any longer non-pick phrase → whole message stays unknown). The CONTROLLER gives
+  it meaning: no context → single name views (near-miss → "did you mean → yes"), two teams →
+  offer "start a trade…", several players/picks → offer the canonical "trade A for B" sentence
+  (rendered from ownership-routed resolved sides — never applied directly); trade context →
+  two teams start the trade, assets propose atomically (no draft) or add per-asset (draft, same
+  semantics as the multi-turn add flow).
+- The propose-trade resolution pipeline was extracted into a shared core (`ResolutionReport`,
+  `resolveNamedTeams`/`resolveAssetPhrases`/`inferTeamPair`/`resolvePickAssets`/
+  `buildSidesAndSummary`/`dispatchProposal`/`reportOrSuggest`) used by both paths.
+
 ### Same-day follow-up 2: intuitive names — combined "did you mean", accepted with "yes"
 User feedback: "trade poole for george" must work. Token (first/last-name) matching already
 resolved unique partial names; NEW: when a proposal fails and EVERY failing phrase has exactly

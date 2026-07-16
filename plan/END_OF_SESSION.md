@@ -1,4 +1,18 @@
-# End of session — 2026-07-16 (5th update: view sync + intuitive names SHIPPED)
+# End of session — 2026-07-16 (6th update: conversational trade context SHIPPED)
+
+## This update (user feedback round; e2e-verified)
+- **Trade context**: bare "trade" opens the real trade machine and enters a chat trade context
+  (`chatFocus`); bare names then mean trade assets — "poole and jokic" starts/extends the trade
+  (teams inferred by ownership, atomic propose or per-asset add); clear/commit exits the
+  context, after which a bare "jordan poole" shows player info again. Outside a trade, bare
+  multi-names / two teams only OFFER the corresponding action via the "did you mean → yes" flow.
+- Propose-trade resolution extracted into a shared core (behavior-neutral refactor, own commit).
+- 151 offline tests green; both e2e specs passing 2026-07-16 (incl. the new context flow).
+- Details: `plan/notes.md` "Same-day follow-up 3".
+
+---
+
+# Earlier — 2026-07-16 (5th update: view sync + intuitive names SHIPPED)
 
 ## This update (user feedback round, both verified by passing e2e)
 - **View sync**: every chat read query now drives the real site's GUI (team card expand, player

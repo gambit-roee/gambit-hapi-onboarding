@@ -7,11 +7,15 @@ engine, sign free agents, commit trades — and everything you do on the site it
 back into the chat feed. Full architecture and decisions: [`plan/notes.md`](./plan/notes.md).
 
 ```
-you:  trade Mitchell Robinson to the Lakers for Quentin Grimes
-      → the real trade builder selects both teams and clicks both players in, live
+you:  jordan poole                → his player card pops up on the real site
+you:  trade                       → the trade machine opens (you're now "trading")
+you:  robinson and grimes         → the builder selects both teams and clicks both players in
       → the site shows its own Trade Valid/Invalid verdict; the chat reports the CBA result
-you:  commit the trade        (confirmation card → the site's own "Keep Trade" button)
+you:  commit the trade            (confirmation card → the site's own "Keep Trade" button)
 ```
+One-sentence trades ("trade Mitchell Robinson to the Lakers for Quentin Grimes") and the
+step-by-step flow ("start a trade between…", "add …") work too — bare names simply follow the
+conversation: views outside a trade, assets inside one.
 
 ## Running Locally
 ```
