@@ -1,51 +1,66 @@
-# End of session — 2026-07-16 (2nd update)
+# End of session — 2026-07-16 (3rd update: one-shot NL → real-builder pivot approved)
 
 ## Goal
 Chatbot that operates the REAL bball-gm.com trade machine with visible two-way sync — see
-`plan/notes.md` "2026-07-16 Pivot" section.
+`plan/notes.md` "2026-07-16 Pivot" section. **NEW this update:** an approved follow-on pivot —
+one natural-language sentence fills the real site's trade builder (teams, players, picks,
+routing) and the GUI updates live. Full execution plan: `plan/PIVOT_STEERING_PLAN.md`.
 
 ## Status
-- Done: the **real-site pivot is implemented and committed** on `feature/trade-chatbot`:
+- Done previously: real-site pivot implemented and committed on `feature/trade-chatbot`:
   same-origin proxy (Vite dev proxy + `vercel.json`), site bridge with validated localStorage
-  schemas (`src/services/siteBridge.ts`), commit-trade flow (confirmation-gated), sign flow
-  writing the site's `signed-fas` key, effective league view (base + site overlay), site→chat
-  narration poller, `SiteFrame` iframe + `TradeTray` overlay, replica panels removed.
-- Tests: 83 offline tests green (`npm test`); live e2e (`npm run test:live`) walks load → roster
-  → trade build → validate → **commit** against the real API and passed 2026-07-16.
-- Not done: Vercel deploy (+ README demo link); Phase B deep-test pass (`plan/TESTS.md`).
+  schemas (`src/services/siteBridge.ts`), commit-trade flow (confirmation-gated), sign flow,
+  effective league view, site→chat narration poller, `SiteFrame` iframe + `TradeTray` overlay.
+  83 offline tests green; live e2e passed 2026-07-16.
+- Done this update: **pivot discussion + plan approved and documented**
+  (`plan/PIVOT_STEERING_PLAN.md`). New site-bundle spike (bundle `index-f37uXJQJ.js`) found the
+  builder is drivable: clickable roster rows, Radix team selects, site auto-validates, and its
+  own "Keep Trade" button commits with NO reload — this supersedes the earlier
+  "DOM puppeteering rejected" call (which predated the same-origin proxy).
+- Not done: Phases 0–6 of the steering plan (spike → grammar → controller → driver → sync →
+  native commit → Playwright e2e); Vercel deploy + README demo link; Phase B deep-test pass.
 
-## Key decisions (this session)
-- Pivot approved after trade-off discussion: proxy+iframe over userscript/puppeteering/replica.
-  Puppeteering rejected (unknown minified Radix DOM, untestable offline); overlay tray instead.
-- Site's mutations are client-side localStorage (keys/schemas in notes.md pivot section) — this
-  is WHY the proxy is required and why commits need an iframe reload (site reads only at boot).
-- Bridge writes are validate-first/fail-loud; poller pauses on schema mismatch.
-- `commit_trade` requires a passing `/trades/validate` and the confirmation card; commit cancels
-  if the draft changed while the card was open (same stale-check pattern as signing).
-- Node ≥22's broken experimental `localStorage` global shadows jsdom's in Vitest — tests/setup.ts
-  installs an in-memory Storage; don't remove it.
+## Key decisions (this update — all user-approved)
+- **Target GUI = the real site's trade builder** in the iframe, driven by same-origin DOM
+  automation. Our replica/overlay is NOT the product surface anymore (TradeTray shrinks to a
+  status chip once the driver works).
+- **Parsing stays rule-based — no LLM** (core principle unchanged). New `propose_trade` intent
+  parses a full trade from one sentence; all-or-nothing resolution (any ambiguity → one
+  clarification message, nothing applied).
+- **Two-team trades only** for now (the site itself supports 2–4 with per-asset routing;
+  destinations auto-assign when exactly 2 teams are selected).
+- **Both flows kept:** one-shot sentence AND the existing multi-turn start/add/remove flow;
+  every draft mutation replays into the real builder (idempotent reset + rebuild projection;
+  chat draft is the single source of truth; last-writer-wins over manual builder clicks).
+- **Commit goes native:** confirm card now clicks the site's own "Keep Trade" (no iframe
+  reload); the schema-validated localStorage write is kept as automatic fallback. New
+  `acknowledgeExternalWrite()` keeps the poller from double-narrating our own commit.
+- **Verification = opt-in Playwright e2e** (`npm run test:e2e`, never in the default suite) —
+  jsdom cannot exercise the Radix/DOM layer; this boundary is documented rather than papered over.
 
-## Human guidance given
-- "I want the app to be a chat in addition to the real bball website — not mocking the website."
-- Live visible change per chat message is important (drove the TradeTray overlay decision).
-- Replica panels: remove. Sync: both directions.
-- User may request an integration contract from the site team (`storage` listener / postMessage);
-  bridge is written to upgrade cleanly if it lands.
+## Human guidance given (this update)
+- "The output that I want: user describes a trade in natural language → trade-builder state
+  fills in automatically (teams, players, picks, routing) → GUI updates."
+- Chose real-site builder over replica; rule-based over LLM; two-team scope; keep multi-turn.
+- Asked for this documentation: a steering-plan file + this end-of-session update.
 
 ## Open questions
-- Whether the site team will provide a frontend spec / integration contract (would replace the
-  reverse-engineered schemas with a real contract and remove the reload).
+- Phase 0 spike outcome: can synthetic pointer/keyboard events drive the site's Radix Selects?
+  (Kill-switch defined in the steering plan if not: overlay-only projection, Phases 1–2 +
+  commit change still ship.)
+- Whether the site team will provide a frontend spec / integration contract (would replace
+  reverse-engineered schemas and text anchors with a real contract).
 
 ## Continue from here
-- Branch: `feature/trade-chatbot` (15 commits, not pushed, no PR yet).
-- Commands: `npm run dev` → open `http://localhost:5173/app/` (root serves the proxied real
-  site); `npm test`; `npm run test:live`; `npm run build` (outputs `dist/app`).
-- Next: deploy to Vercel (config ready in `vercel.json`), add demo link to README, then the
-  Phase B deep-test pass per `plan/TESTS.md`.
+- Branch: `feature/trade-chatbot`. Commands: `npm run dev` → `http://localhost:5173/app/`;
+  `npm test`; `npm run test:live`; `npm run build`.
+- Next action: **Phase 0 browser spike** per `plan/PIVOT_STEERING_PLAN.md`, then Phases 1–6 in
+  order. Phase statuses are tracked in the steering plan's Status section.
 
 ## Do not regress
 - No LLM / external AI API; never guess — clarify; templates-only narration (no raw JSON)
-- No backend CODE (the proxy is static rewrite config only — that stays within decision #9)
+- No backend CODE (proxy is static rewrite config only)
 - Confirmation-card guardrail for sign AND commit; never free-text "yes"
 - Site bridge must never write over a stored value that fails schema validation
-- Live tests never in the default suite (`npm test` stays offline/deterministic)
+- Live/e2e tests never in the default suite (`npm test` stays offline/deterministic)
+- Driver failures must be fail-loud and never roll back or mutate chat state

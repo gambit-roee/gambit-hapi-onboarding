@@ -1,5 +1,11 @@
 # Trade Machine Chatbot — Action Plan
 
+> **2026-07-16 (later):** a follow-on pivot was approved — one NL sentence fills the REAL site's
+> trade builder via same-origin DOM automation. Execution plan + user-approved decisions live in
+> `plan/PIVOT_STEERING_PLAN.md`; its Phase 0 spike findings will be recorded here in a dated
+> section. Note: the "DOM puppeteering rejected" line below is superseded (it predated the
+> same-origin proxy; a fresh bundle spike showed the builder is drivable — see the steering plan).
+
 ## 2026-07-16 Pivot: chat + the REAL site (supersedes the replica-UI presentation layer)
 
 The user's requirement: the chat must operate the actual bball-gm.com website with visible
