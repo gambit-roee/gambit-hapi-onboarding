@@ -221,6 +221,67 @@ describe('parseMessage', () => {
     })
   })
 
+  describe('open_trade (bare "trade")', () => {
+    it('recognizes the bare forms', () => {
+      expect(parseMessage('trade', gazetteerFixture)).toEqual({ intent: 'open_trade' })
+      expect(parseMessage('trade machine', gazetteerFixture)).toEqual({ intent: 'open_trade' })
+      expect(parseMessage('open the trade', gazetteerFixture)).toEqual({ intent: 'open_trade' })
+      expect(parseMessage('new trade', gazetteerFixture)).toEqual({ intent: 'open_trade' })
+    })
+
+    it('does not steal the existing trade intents', () => {
+      expect(parseMessage('show the trade', gazetteerFixture)).toEqual({ intent: 'show_trade' })
+      expect(parseMessage('clear the trade', gazetteerFixture)).toEqual({ intent: 'clear_trade' })
+      expect(
+        parseMessage('start a trade between the Celtics and the Lakers', gazetteerFixture),
+      ).toMatchObject({ intent: 'start_trade' })
+      expect(
+        parseMessage('trade Jordan Poole for Jaylen Brown', gazetteerFixture),
+      ).toMatchObject({ intent: 'propose_trade' })
+    })
+  })
+
+  describe('entity_mention (bare names)', () => {
+    it('reads a bare player name', () => {
+      expect(parseMessage('Jordan Poole', gazetteerFixture)).toEqual({
+        intent: 'entity_mention',
+        phrases: [
+          { raw: 'jordan poole', kind: 'player', player: { status: 'found', entity: players.jordanPoole } },
+        ],
+      })
+      expect(parseMessage('poole', gazetteerFixture)).toMatchObject({
+        intent: 'entity_mention',
+        phrases: [{ kind: 'player', player: { status: 'found' } }],
+      })
+    })
+
+    it('reads a bare team name', () => {
+      expect(parseMessage('boston', gazetteerFixture)).toMatchObject({
+        intent: 'entity_mention',
+        phrases: [{ kind: 'team', team: { status: 'found', entity: teams.celtics } }],
+      })
+    })
+
+    it('reads a name list, including a pick phrase', () => {
+      const parsed = parseMessage('poole, brown and the celtics 2027 first round pick', gazetteerFixture)
+      expect(parsed).toMatchObject({
+        intent: 'entity_mention',
+        phrases: [
+          { kind: 'player', player: { status: 'found', entity: players.jordanPoole } },
+          { kind: 'player', player: { status: 'found', entity: players.jaylenBrown } },
+          { kind: 'pick', pick: { year: 2027, round: 1 } },
+        ],
+      })
+    })
+
+    it('keeps prose and long garbage as unknown', () => {
+      expect(parseMessage('what is the meaning of basketball', gazetteerFixture)).toEqual({
+        intent: 'unknown',
+      })
+      expect(parseMessage('bake me a cake', gazetteerFixture)).toEqual({ intent: 'unknown' })
+    })
+  })
+
   it('does not read a player named Max as a max-contract request', () => {
     // detectTier must ignore the player's own name tokens.
     const gaz = {

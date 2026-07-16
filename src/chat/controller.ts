@@ -8,7 +8,13 @@ import * as actions from '../actions/actionLayer'
 import type { Player, Team, TradeDraft } from '../types/domain'
 import type { AppEvent, AppState } from '../state/types'
 import { buildGazetteer, normalize, type Resolution } from './gazetteer'
-import { parseMessage, type AssetPhrase, type ParsedIntent, type PickPhrase } from './nlu'
+import {
+  parseMessage,
+  type AssetPhrase,
+  type MentionPhrase,
+  type ParsedIntent,
+  type PickPhrase,
+} from './nlu'
 import * as templates from './templates'
 
 const HELP_TEXT = [
@@ -20,6 +26,8 @@ const HELP_TEXT = [
   '  "salary cap" — the league cap sheet',
   '  "contract options for <player>" — what a free agent can be offered',
   '  "sign <player> to the minimum/MLE/max" — signing (asks for confirmation)',
+  '  just type a player or team name — e.g. "jordan poole" or "celtics" — to view it',
+  '  "trade" — opens the trade machine; then "<player> and <player>" builds the trade',
   '  "trade <player> and a 2027 first to <team> for <player>" — a whole trade in one message',
   '  "start a trade between <team> and <team>"',
   '  "add <player> to the trade" / "add the 2027 first round pick"',
@@ -402,6 +410,220 @@ function reportOrSuggest(
   )
 }
 
+// The chat is "in a trade conversation" — bare names then mean trade assets, not views.
+function tradeContextActive(state: AppState): boolean {
+  return state.chatFocus === 'trade' || state.tradeDraft !== null
+}
+
+// Bare "trade": open the site's trade machine and enter trade context.
+async function handleOpenTrade(dispatch: Dispatch<AppEvent>, state: AppState): Promise<void> {
+  if (state.chatFocus !== 'trade') actions.openTradeMachine(dispatch, 'chat')
+  if (state.tradeDraft) {
+    await showTradeDraft(dispatch, state, state.tradeDraft)
+    return
+  }
+  await actions.viewTradeMachineOnSite(dispatch)
+  bot(
+    dispatch,
+    'The trade machine is open — name two teams ("Celtics and Lakers") or players ' +
+      '("Poole and Jokic") to start building. "who is <player>" still shows player info.',
+  )
+}
+
+// Renders a resolved two-sided trade as a canonical sentence that re-parses deterministically
+// through the propose_trade grammar — used for "did you mean …?" offers, never applied.
+function renderTradeSentence(state: AppState, sides: TradeDraft['sides']): string {
+  const part = (side: TradeDraft['sides'][number]) =>
+    [
+      ...side.playersOut.map((id) => state.players.find((p) => p.id === id)?.name ?? `player #${id}`),
+      ...side.picksOut.map((id) => {
+        const pick = state.draftPicks.find((p) => p.id === id)!
+        return `the ${pick.currentTeamName} ${pick.year} ${pick.round === 1 ? 'first' : 'second'} round pick`
+      }),
+    ].join(' and ')
+  return `trade ${part(sides[0])} for ${part(sides[1])}`
+}
+
+// Bare entity mention — meaning follows the conversation:
+//   no trade context → view request (player card / team roster), suggestions for near-misses;
+//   trade context, no draft → the named assets BECOME the trade (teams inferred, atomic);
+//   trade context, draft open → add each named asset to it (multi-turn add semantics).
+async function handleEntityMention(
+  dispatch: Dispatch<AppEvent>,
+  state: AppState,
+  phrases: MentionPhrase[],
+): Promise<void> {
+  const teamPhrases = phrases.filter(
+    (p): p is Extract<MentionPhrase, { kind: 'team' }> => p.kind === 'team',
+  )
+  const assetPhrases = phrases.filter((p): p is AssetPhrase => p.kind !== 'team')
+
+  if (tradeContextActive(state)) {
+    if (teamPhrases.length > 0 && assetPhrases.length > 0) {
+      bot(
+        dispatch,
+        'I see both teams and players in that — name two teams to set up the trade, or just the players/picks.',
+      )
+      return
+    }
+    if (teamPhrases.length > 0) {
+      if (state.tradeDraft) {
+        const [a, b] = sideTeams(state, state.tradeDraft)
+        bot(
+          dispatch,
+          `This trade is between the ${templates.teamLabel(a)} and the ${templates.teamLabel(b)} — name players or picks to add, or "clear the trade" to switch teams.`,
+        )
+        return
+      }
+      const report = newReport()
+      const named = resolveNamedTeams(teamPhrases.map((t) => t.team), report)
+      const distinct = [...new Map(named.map((t) => [t.id, t])).values()]
+      if (report.problems.length === 0 && distinct.length === 2) {
+        actions.startTrade(dispatch, distinct[0], distinct[1], 'chat')
+        return
+      }
+      bot(
+        dispatch,
+        report.problems.length > 0
+          ? `I couldn't read the teams: ${report.problems.join(' ')}`
+          : 'Which two teams? E.g. "Celtics and Lakers".',
+      )
+      return
+    }
+
+    if (state.tradeDraft) {
+      // Appending to a visible draft: per-asset, like the multi-turn add flow (each add is
+      // narrated and reversible; failures clarify without blocking the other assets).
+      for (const asset of assetPhrases) {
+        if (asset.kind === 'pick') {
+          handleAddPick(dispatch, state, state.tradeDraft, asset.pick)
+          continue
+        }
+        const player = resolveOrClarify(dispatch, asset.player, 'player', (p) => p.name)
+        if (player) addPlayerToDraft(dispatch, state, state.tradeDraft, player)
+      }
+      return
+    }
+
+    // No draft yet: the named assets become the trade — all-or-nothing, teams inferred.
+    const report = newReport()
+    const { players, pickPhrases } = resolveAssetPhrases(assetPhrases, report)
+    const pair = inferTeamPair(state, [], players, players[0]?.teamId ?? null, null, report)
+    const picks = pair ? resolvePickAssets(state, pair, pickPhrases, report) : []
+    if (report.problems.length > 0 || !pair) {
+      reportOrSuggest(
+        dispatch,
+        report,
+        () => {
+          // fixes are bare names — the corrected message is just the fixed name list
+          let corrected = phrases.map((p) => p.raw).join(' and ')
+          for (const fix of report.fixes) corrected = corrected.replace(fix.raw, fix.full)
+          return corrected
+        },
+        'Nothing was applied — adjust and resend the players/picks.',
+      )
+      return
+    }
+    const { sides, summary } = buildSidesAndSummary(state, pair, players, picks)
+    await dispatchProposal(dispatch, pair, sides, summary)
+    return
+  }
+
+  // --- No trade context: views ---
+  if (phrases.length === 1) {
+    const only = phrases[0]
+    if (only.kind === 'team') {
+      const team = resolveOrClarify(dispatch, only.team, 'team', templates.teamLabel)
+      if (team) await showTeamResolved(dispatch, state, team)
+      return
+    }
+    if (only.kind === 'pick') {
+      bot(dispatch, 'Picks are trade assets — say "trade" to open the trade machine first.')
+      return
+    }
+    const r = only.player
+    if (r.status === 'found') {
+      await showPlayerResolved(dispatch, state, r.entity)
+      return
+    }
+    if (r.status === 'none' && r.suggestions.length === 1) {
+      const name = r.suggestions[0].name
+      bot(dispatch, `I couldn't confidently identify that player — did you mean ${name}? Reply "yes" to view them.`)
+      dispatch({ type: 'SUGGESTION_OFFERED', corrected: name })
+      return
+    }
+    resolveOrClarify(dispatch, r, 'player', (p) => p.name) // ambiguous / multi-suggestion paths
+    return
+  }
+
+  if (assetPhrases.length === 0) {
+    // Teams only: exactly two → offer to start the trade (a suggestion, never applied).
+    const found = teamPhrases
+      .map((t) => t.team)
+      .filter((t): t is Extract<Resolution<Team>, { status: 'found' }> => t.status === 'found')
+      .map((t) => t.entity)
+    if (teamPhrases.length === 2 && found.length === 2 && found[0].id !== found[1].id) {
+      const corrected = `start a trade between the ${templates.teamLabel(found[0])} and the ${templates.teamLabel(found[1])}`
+      bot(dispatch, `Did you mean: "${corrected}"? Reply "yes" to start it.`)
+      dispatch({ type: 'SUGGESTION_OFFERED', corrected })
+      return
+    }
+    bot(dispatch, 'Which two teams? E.g. "start a trade between the Celtics and the Lakers".')
+    return
+  }
+  if (teamPhrases.length > 0) {
+    bot(
+      dispatch,
+      'I see both a team and players in that — say "start a trade between <team> and <team>", or name just the players/picks.',
+    )
+    return
+  }
+
+  // Several players/picks with no trade context: read it as a trade idea, but only OFFER it.
+  // Single-candidate near-misses fold into the offered sentence (never applied directly).
+  const forSentence: Player[] = []
+  const pickList: { raw: string; pick: PickPhrase }[] = []
+  const hardProblems: string[] = []
+  for (const asset of assetPhrases) {
+    if (asset.kind === 'pick') {
+      pickList.push(asset)
+      continue
+    }
+    const r = asset.player
+    if (r.status === 'found') {
+      if (r.entity.signingStatus === 'free-agent')
+        hardProblems.push(`${r.entity.name} is a free agent — free agents can't be traded.`)
+      else forSentence.push(r.entity)
+    } else if (r.status === 'none' && r.suggestions.length === 1) forSentence.push(r.suggestions[0])
+    else if (r.status === 'ambiguous')
+      hardProblems.push(
+        `"${asset.raw}" matches several players: ${r.candidates.map((p) => p.name).join(', ')} — use the full name.`,
+      )
+    else hardProblems.push(`"${asset.raw}" — I couldn't find a player by that name.`)
+  }
+  const report = newReport()
+  const pair =
+    hardProblems.length === 0
+      ? inferTeamPair(state, [], forSentence, forSentence[0]?.teamId ?? null, null, report)
+      : null
+  const picks = pair ? resolvePickAssets(state, pair, pickList, report) : []
+  if (hardProblems.length > 0 || report.problems.length > 0 || !pair) {
+    bot(
+      dispatch,
+      [
+        "I couldn't read that as a trade:",
+        ...[...hardProblems, ...report.problems].map((p) => `  • ${p}`),
+        'Nothing was applied.',
+      ].join('\n'),
+    )
+    return
+  }
+  const { sides } = buildSidesAndSummary(state, pair, forSentence, picks)
+  const corrected = renderTradeSentence(state, sides)
+  bot(dispatch, `Did you mean: "${corrected}"? Reply "yes" to build it in the trade machine.`)
+  dispatch({ type: 'SUGGESTION_OFFERED', corrected })
+}
+
 // --- Reusable intent bodies (shared by keyworded intents and bare entity mentions) ---
 
 async function showTeamResolved(
@@ -685,6 +907,14 @@ async function processMessage(
       actions.clearTrade(dispatch, 'chat')
       return
     }
+
+    case 'open_trade':
+      await handleOpenTrade(dispatch, state)
+      return
+
+    case 'entity_mention':
+      await handleEntityMention(dispatch, state, parsed.phrases)
+      return
 
     case 'unknown':
       bot(dispatch, 'I didn\'t understand that. Type "help" to see what I can do.')

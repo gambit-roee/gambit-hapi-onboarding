@@ -72,5 +72,19 @@ test('read queries drive the site; the builder survives a mid-draft view', async
   await expect(site.locator('body')).toContainText('Trading Out', { timeout: 30_000 })
   await expect(site.locator('body')).toContainText(bosPlayer.name)
 
+  // Conversational trade context: "trade" opens the machine; bare names become the trade.
+  await send('clear the trade')
+  await send('trade')
+  await expect(page.locator('.chat-feed')).toContainText('Opened the trade machine')
+  await expect(page.locator('.chat-feed')).toContainText('trade machine is open', { timeout: 30_000 })
+  await send(`${bosPlayer.name} and ${lalPlayer.name}`)
+  await expect(page.locator('.chat-feed')).toContainText('Trade proposed', { timeout: 20_000 })
+  await expect(site.locator('body')).toContainText('Trading Out', { timeout: 30_000 })
+
+  // Clearing the trade exits the context: a bare name shows player info again.
+  await send('clear the trade')
+  await send(lalPlayer.name)
+  await expect(site.locator('body')).toContainText('2026-27 Salary', { timeout: 30_000 })
+
   await page.evaluate(() => localStorage.clear())
 })

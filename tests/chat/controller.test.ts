@@ -430,6 +430,120 @@ describe('handleUserMessage', () => {
     })
   })
 
+  describe('conversational trade context', () => {
+    const focused: AppState = { ...loaded, chatFocus: 'trade' }
+
+    it('bare player name WITHOUT context shows the player', async () => {
+      const { events, dispatch } = capture()
+      await handleUserMessage('Jordan Poole', loaded, dispatch)
+      const reply = events[1]
+      expect(reply.type).toBe('BOT_MESSAGE')
+      if (reply.type === 'BOT_MESSAGE') expect(reply.text).toContain('Jordan Poole')
+      expect(events.some((e) => e.type === 'TRADE_PROPOSED')).toBe(false)
+    })
+
+    it('bare team name WITHOUT context shows the roster (and selects the team)', async () => {
+      const { events, dispatch } = capture()
+      await handleUserMessage('boston', loaded, dispatch)
+      expect(events.map((e) => e.type)).toEqual(['USER_MESSAGE', 'TEAM_SELECTED', 'BOT_MESSAGE'])
+    })
+
+    it('two bare names WITHOUT context only OFFER the trade; "yes" builds it', async () => {
+      const { events, dispatch } = capture()
+      await handleUserMessage('brown and poole', loaded, dispatch)
+      expect(events.map((e) => e.type)).toEqual(['USER_MESSAGE', 'BOT_MESSAGE', 'SUGGESTION_OFFERED'])
+      const offered = events[2]
+      expect(offered.type === 'SUGGESTION_OFFERED' && offered.corrected).toBe(
+        'trade Jaylen Brown for Jordan Poole',
+      )
+      // accept it
+      const next = capture()
+      await handleUserMessage('yes', { ...loaded, pendingSuggestion: 'trade Jaylen Brown for Jordan Poole' }, next.dispatch)
+      expect(next.events.some((e) => e.type === 'TRADE_PROPOSED')).toBe(true)
+    })
+
+    it('bare "trade" opens the trade machine and enters focus', async () => {
+      const { events, dispatch } = capture()
+      await handleUserMessage('trade', loaded, dispatch)
+      expect(events.some((e) => e.type === 'TRADE_MACHINE_OPENED')).toBe(true)
+      const guidance = events.filter((e) => e.type === 'BOT_MESSAGE').at(-1)
+      expect(guidance?.type === 'BOT_MESSAGE' && guidance.text).toContain('trade machine is open')
+    })
+
+    it('"trade" with a draft summarizes it and does not re-narrate OPENED when focused', async () => {
+      const state: AppState = {
+        ...withTrade,
+        chatFocus: 'trade',
+        tradeDraft: {
+          sides: [
+            { teamId: 2, playersOut: [players.jaylenBrown.id], picksOut: [] },
+            { teamId: 14, playersOut: [], picksOut: [] },
+          ],
+          lastValidation: null,
+        },
+      }
+      const { events, dispatch } = capture()
+      await handleUserMessage('trade', state, dispatch)
+      expect(events.some((e) => e.type === 'TRADE_MACHINE_OPENED')).toBe(false)
+      const reply = events.find((e) => e.type === 'BOT_MESSAGE')
+      expect(reply?.type === 'BOT_MESSAGE' && reply.text).toContain('Jaylen Brown')
+    })
+
+    it('IN focus with no draft, two names become the trade (atomic + auto-validate)', async () => {
+      const { events, dispatch } = capture()
+      await handleUserMessage('brown and poole', focused, dispatch)
+      expect(events.map((e) => e.type)).toEqual(['USER_MESSAGE', 'TRADE_PROPOSED', 'TRADE_VALIDATED'])
+      const proposed = events[1]
+      if (proposed.type === 'TRADE_PROPOSED') {
+        expect(proposed.sides[0]).toEqual({ teamId: 2, playersOut: [players.jaylenBrown.id], picksOut: [] })
+        expect(proposed.sides[1]).toEqual({ teamId: 14, playersOut: [players.jordanPoole.id], picksOut: [] })
+      }
+    })
+
+    it('IN focus, same-team names clarify instead of guessing', async () => {
+      const { events, dispatch } = capture()
+      await handleUserMessage('poole and chris paul', focused, dispatch)
+      const reply = events[1]
+      expect(reply.type).toBe('BOT_MESSAGE')
+      if (reply.type === 'BOT_MESSAGE') expect(reply.text).toContain("couldn't tell which two teams")
+      expect(events.some((e) => e.type === 'TRADE_PROPOSED')).toBe(false)
+    })
+
+    it('with a DRAFT open, names add per-asset (wrong-team refusal does not block the rest)', async () => {
+      const outsider = makePlayer({ id: 777, name: 'Kevin Durant', teamId: 55, teamName: 'Suns' })
+      const state: AppState = { ...withTrade, players: [...allPlayers, outsider] }
+      const { events, dispatch } = capture()
+      await handleUserMessage('durant and poole', state, dispatch)
+      const refusal = events.find((e) => e.type === 'BOT_MESSAGE')
+      expect(refusal?.type === 'BOT_MESSAGE' && refusal.text).toContain("isn't part of this trade")
+      expect(events.filter((e) => e.type === 'TRADE_ASSET_ADDED')).toHaveLength(1)
+      const added = events.find((e) => e.type === 'TRADE_ASSET_ADDED')
+      if (added?.type === 'TRADE_ASSET_ADDED') expect(added.asset.id).toBe(players.jordanPoole.id)
+    })
+
+    it('IN focus with no draft, two team names start the trade', async () => {
+      const { events, dispatch } = capture()
+      await handleUserMessage('celtics and lakers', focused, dispatch)
+      expect(events.map((e) => e.type)).toEqual(['USER_MESSAGE', 'TRADE_STARTED'])
+    })
+
+    it('two team names WITHOUT context only offer to start', async () => {
+      const { events, dispatch } = capture()
+      await handleUserMessage('celtics and lakers', loaded, dispatch)
+      expect(events.map((e) => e.type)).toEqual(['USER_MESSAGE', 'BOT_MESSAGE', 'SUGGESTION_OFFERED'])
+      const offered = events[2]
+      expect(offered.type === 'SUGGESTION_OFFERED' && offered.corrected).toContain('start a trade between')
+    })
+
+    it('bare near-miss WITHOUT context offers the player view via "yes"', async () => {
+      const { events, dispatch } = capture()
+      await handleUserMessage('pual', loaded, dispatch)
+      expect(events.map((e) => e.type)).toEqual(['USER_MESSAGE', 'BOT_MESSAGE', 'SUGGESTION_OFFERED'])
+      const offered = events[2]
+      expect(offered.type === 'SUGGESTION_OFFERED' && offered.corrected).toBe('Chris Paul')
+    })
+  })
+
   it('view intents stay silent about the GUI when no site frame exists (tests, boot)', async () => {
     const { events, dispatch } = capture()
     await handleUserMessage('Boston roster', loaded, dispatch)
