@@ -127,6 +127,23 @@ export function appReducer(state: AppState, event: AppEvent): AppState {
     }
     case 'TRADE_CLEARED':
       return { ...state, tradeDraft: null, messages: withNarration(state, event) }
+    case 'SITE_BUILDER_SYNC_STARTED':
+      return { ...state, siteSync: 'syncing' }
+    case 'SITE_BUILDER_SYNCED':
+      return { ...state, siteSync: 'synced' }
+    case 'SITE_BUILDER_SYNC_FAILED':
+      return {
+        ...state,
+        siteSync: 'failed',
+        messages: [
+          ...state.messages,
+          makeMessage(
+            'error',
+            `I couldn't operate the site's trade builder (${event.reason}). ` +
+              'Your chat-side trade is intact, but the site view may be out of sync — it will retry on the next change.',
+          ),
+        ],
+      }
     default:
       return state
   }

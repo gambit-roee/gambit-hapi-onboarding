@@ -63,6 +63,23 @@ describe('appReducer', () => {
     expect(state.messages.at(-1)?.text).not.toContain('{')
   })
 
+  it('tracks the site-builder projection state and reports failures loudly', () => {
+    let state = appReducer(loadedState(), { type: 'SITE_BUILDER_SYNC_STARTED' })
+    expect(state.siteSync).toBe('syncing')
+    state = appReducer(state, { type: 'SITE_BUILDER_SYNCED' })
+    expect(state.siteSync).toBe('synced')
+    state = appReducer(state, {
+      type: 'SITE_BUILDER_SYNC_FAILED',
+      reason: 'site builder automation failed at "rosters loaded"',
+    })
+    expect(state.siteSync).toBe('failed')
+    const last = state.messages.at(-1)
+    expect(last).toMatchObject({ kind: 'error' })
+    expect(last?.text).toContain('out of sync')
+    expect(last?.text).toContain('chat-side trade is intact')
+    expect(last?.text).not.toContain('{')
+  })
+
   it('starts a trade draft with two empty sides and narrates it', () => {
     const state = withTrade(loadedState())
     expect(state.tradeDraft).toEqual({

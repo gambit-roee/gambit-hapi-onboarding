@@ -6,6 +6,7 @@ import { TradeTray } from './components/TradeTray'
 import { applySiteStateToPlayers, readSiteState, subscribeSiteChanges } from './services/siteBridge'
 import { teamLabel } from './chat/templates'
 import { AppProvider, useAppDispatch, useAppState } from './state/appReducer'
+import { useSiteBuilderSync } from './state/useSiteBuilderSync'
 
 function AppShell() {
   const state = useAppState()
@@ -16,6 +17,9 @@ function AppShell() {
   useEffect(() => {
     void loadInitialData(dispatch)
   }, [dispatch])
+
+  // Project every draft change into the real site's trade builder (chat → site sync).
+  useSiteBuilderSync(state, dispatch)
 
   // Narrate changes the user makes directly in the real site's UI (site → chat sync).
   useEffect(() => {

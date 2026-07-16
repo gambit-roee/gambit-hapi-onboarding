@@ -134,6 +134,11 @@ export type AppEvent =
     }
   | { type: 'TRADE_VALIDATED'; result: TradeValidationResult; source: ActionSource }
   | { type: 'TRADE_CLEARED'; source: ActionSource }
+  // Projection of the draft into the real site's trade builder (siteDriver). Failure is
+  // fail-loud: the reducer appends a visible error line; chat state itself never rolls back.
+  | { type: 'SITE_BUILDER_SYNC_STARTED' }
+  | { type: 'SITE_BUILDER_SYNCED' }
+  | { type: 'SITE_BUILDER_SYNC_FAILED'; reason: string }
 
 export interface AppState {
   loading: boolean
@@ -149,6 +154,8 @@ export interface AppState {
   tradeDraft: TradeDraft | null
   pendingAction: PendingAction | null
   messages: ChatMessage[]
+  // Whether the real site's trade builder currently reflects the draft (siteDriver replay).
+  siteSync: 'synced' | 'syncing' | 'failed'
 }
 
 export const initialState: AppState = {
@@ -163,4 +170,5 @@ export const initialState: AppState = {
   tradeDraft: null,
   pendingAction: null,
   messages: [],
+  siteSync: 'synced',
 }
