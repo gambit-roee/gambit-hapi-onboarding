@@ -82,8 +82,9 @@ const ANCHOR = {
   selectTeam: /^select team/i, // empty-slot dropdown trigger
   dropdownContainer: '.relative', // trigger's positioning wrapper
   dropdownMenu: 'div.absolute', // the menu the trigger appends when opened
-  rosterHint: /click players to add to trade/i, // one per roster panel
-  panelMarker: /total:/i, // roster panels carry the team salary total
+  // Each roster panel header shows the team salary ("Total: $201.7M"). Case-sensitive so
+  // the validation strings ("New total: $…") can never match.
+  panelMarker: 'Total: $',
   keepTrade: /keep trade/i, // the site's own commit button
 }
 
@@ -127,14 +128,57 @@ async function waitFor<T>(step: string, pred: () => T | null | undefined | false
   }
 }
 
-// A roster panel = the first ancestor of a "Click players to add to trade" hint that also
-// shows the salary total, matched to a team by its abbreviation appearing inside.
+async function tryWait(pred: () => unknown, ms: number): Promise<boolean> {
+  const started = Date.now()
+  for (;;) {
+    try {
+      if (pred()) return true
+    } catch {
+      // keep polling
+    }
+    if (Date.now() - started >= ms) return false
+    await new Promise((r) => setTimeout(r, driverTiming.intervalMs))
+  }
+}
+
+// Click-and-verify with retry. An in-place navigation (our reset) can swap the iframe's
+// document AFTER an element was found but BEFORE the click took effect — the click then
+// lands on a detached DOM and silently does nothing. Re-finding on the (new) document and
+// clicking again makes the step navigation-proof.
+async function clickUntil(
+  step: string,
+  find: () => HTMLElement | null | undefined,
+  confirm: () => unknown,
+): Promise<void> {
+  const deadline = Date.now() + driverTiming.timeoutMs
+  for (;;) {
+    const el = await waitFor(step, find)
+    el.click()
+    const confirmBudget = Math.min(1500, Math.max(driverTiming.intervalMs, deadline - Date.now()))
+    if (await tryWait(confirm, confirmBudget)) return
+    if (Date.now() >= deadline) throw new DriverError(step, 'click had no visible effect')
+  }
+}
+
+// A team's panel = the largest ancestor of its "Total: $…" salary marker that still
+// contains exactly ONE such marker — i.e. the whole team column, stopping before the
+// container that holds both teams. The marker is matched as the MINIMAL element containing
+// the text (leaf splitting like <span>Total:</span><span>$201.7M</span> doesn't matter).
+// Not anchored on hint text: the site's hints disappear once a panel has assets selected.
 function panelFor(d: Document, team: PlanTeam): Element | null {
-  const hints = leaves(d.body).filter((el) => ANCHOR.rosterHint.test(textOf(el)))
-  for (const hint of hints) {
-    let panel: Element | null = hint.parentElement
-    while (panel && !ANCHOR.panelMarker.test(panel.textContent ?? '')) panel = panel.parentElement
-    if (panel && (panel.textContent ?? '').includes(team.abbreviation)) return panel
+  const hasMarker = (el: Element) => (el.textContent ?? '').includes(ANCHOR.panelMarker)
+  const markers = [...d.body.querySelectorAll('*')].filter(
+    (el) => hasMarker(el) && ![...el.children].some(hasMarker),
+  )
+  for (const marker of markers) {
+    let candidate: Element | null = null
+    let cursor = marker.parentElement
+    while (cursor && cursor !== d.body) {
+      if (markers.filter((m) => cursor!.contains(m)).length > 1) break
+      candidate = cursor
+      cursor = cursor.parentElement
+    }
+    if (candidate && (candidate.textContent ?? '').includes(team.abbreviation)) return candidate
   }
   return null
 }
@@ -165,17 +209,19 @@ async function resetToLanding(): Promise<void> {
 
 async function applyPlan(plan: BuilderPlan): Promise<void> {
   // Slot 1: the landing standings list — one button per team, ending in its W-L record.
-  const teamAButton = await waitFor(`select ${plan.teams[0].abbreviation}`, () =>
-    allButtons(siteDocument()).find(
-      (b) => ANCHOR.standingsRecord.test(textOf(b)) && textOf(b).includes(plan.teams[0].abbreviation),
-    ),
+  // Retried because the reset navigation can swap the document mid-step.
+  const findTrigger = () => allButtons(siteDocument()).find((b) => ANCHOR.selectTeam.test(textOf(b)))
+  await clickUntil(
+    `select ${plan.teams[0].abbreviation}`,
+    () =>
+      allButtons(siteDocument()).find(
+        (b) => ANCHOR.standingsRecord.test(textOf(b)) && textOf(b).includes(plan.teams[0].abbreviation),
+      ),
+    findTrigger,
   )
-  teamAButton.click()
 
   // Slot 2: the "Select team…" dropdown that appears once slot 1 is filled.
-  const trigger = await waitFor('open team dropdown', () =>
-    allButtons(siteDocument()).find((b) => ANCHOR.selectTeam.test(textOf(b))),
-  )
+  const trigger = await waitFor('open team dropdown', findTrigger)
   trigger.click()
   const menu = await waitFor('team dropdown menu', () =>
     trigger.closest(ANCHOR.dropdownContainer)?.querySelector(ANCHOR.dropdownMenu),

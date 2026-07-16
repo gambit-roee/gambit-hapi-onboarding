@@ -80,7 +80,11 @@ export class FakeSite {
     for (const abbr of this.selected) {
       const panel = document.createElement('section')
       const header = document.createElement('div')
-      header.textContent = `${abbr} Total: $190.0M`
+      const abbrEl = document.createElement('span')
+      abbrEl.textContent = abbr
+      const totalEl = document.createElement('span')
+      totalEl.textContent = 'Total: $190.0M' // its own leaf, like the real panel header
+      header.append(abbrEl, totalEl)
       panel.appendChild(header)
       for (const rowText of this.rosters[abbr] ?? []) {
         const row = document.createElement('button')
