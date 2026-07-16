@@ -79,6 +79,11 @@ describe('parseMessage', () => {
     })
   })
 
+  it('recognizes commit_trade', () => {
+    expect(parseMessage('commit the trade', gazetteerFixture)).toEqual({ intent: 'commit_trade' })
+    expect(parseMessage('execute this trade', gazetteerFixture)).toEqual({ intent: 'commit_trade' })
+  })
+
   it('recognizes validate_trade', () => {
     expect(parseMessage('is this trade legal?', gazetteerFixture)).toEqual({
       intent: 'validate_trade',

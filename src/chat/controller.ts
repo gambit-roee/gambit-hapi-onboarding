@@ -24,6 +24,7 @@ const HELP_TEXT = [
   '  "add <player> to the trade" / "add the 2027 first round pick"',
   '  "remove <player> from the trade"',
   '  "show the trade" / "validate the trade" / "clear the trade"',
+  '  "commit the trade" — applies a legal trade to the site (asks for confirmation)',
 ].join('\n')
 
 function bot(dispatch: Dispatch<AppEvent>, text: string, details?: string): void {
@@ -288,6 +289,37 @@ export async function handleUserMessage(
       const draft = requireDraft(dispatch, state)
       if (!draft) return
       await actions.validateTradeDraft(dispatch, draft, 'chat')
+      return
+    }
+
+    case 'commit_trade': {
+      const draft = requireDraft(dispatch, state)
+      if (!draft) return
+      const hasAssets = draft.sides.some((s) => s.playersOut.length + s.picksOut.length > 0)
+      if (!hasAssets) {
+        bot(dispatch, 'The trade is empty — add at least one player or pick before committing.')
+        return
+      }
+      if (!draft.lastValidation) {
+        bot(dispatch, 'Validate the trade first — say "validate the trade". I only commit trades the CBA engine has approved.')
+        return
+      }
+      if (!draft.lastValidation.isValid) {
+        bot(dispatch, "This trade isn't legal, so I can't commit it. Fix the violations and validate again.")
+        return
+      }
+      const [teamA, teamB] = sideTeams(state, draft)
+      const describeSide = (side: TradeDraft['sides'][number], team: Team) => {
+        const names = [
+          ...side.playersOut.map((id) => state.players.find((p) => p.id === id)?.name ?? `player #${id}`),
+          ...side.picksOut.map(pickNameLookup(state)),
+        ]
+        return `${templates.teamLabel(team)} send ${names.join(', ')}`
+      }
+      const summary = [describeSide(draft.sides[0], teamA), describeSide(draft.sides[1], teamB)]
+        .filter((s) => !s.endsWith('send '))
+        .join('; ')
+      actions.requestCommitTrade(dispatch, draft, summary, 'chat')
       return
     }
 

@@ -34,7 +34,8 @@ export function appReducer(state: AppState, event: AppEvent): AppState {
         loading: false,
         loadError: null,
         teams: event.teams,
-        players: event.players,
+        basePlayers: event.players,
+        players: event.effectivePlayers,
         salaryCap: event.salaryCap,
         draftPicks: event.draftPicks,
         selectedTeamId: state.selectedTeamId ?? event.teams[0]?.id ?? null,
@@ -61,10 +62,25 @@ export function appReducer(state: AppState, event: AppEvent): AppState {
       return {
         ...state,
         pendingAction: null,
-        players: event.refreshedPlayers,
+        basePlayers: event.refreshedPlayers,
+        players: event.effectivePlayers,
         teams: event.refreshedTeams,
         messages: withNarration(state, event),
       }
+    case 'PENDING_COMMIT_CREATED':
+      return { ...state, pendingAction: event.pending, messages: withNarration(state, event) }
+    case 'PENDING_COMMIT_CANCELLED':
+      return { ...state, pendingAction: null, messages: withNarration(state, event) }
+    case 'TRADE_COMMITTED':
+      return {
+        ...state,
+        pendingAction: null,
+        tradeDraft: null,
+        players: event.effectivePlayers,
+        messages: withNarration(state, event),
+      }
+    case 'SITE_CHANGED':
+      return { ...state, players: event.effectivePlayers, messages: withNarration(state, event) }
     case 'TRADE_STARTED':
       return {
         ...state,

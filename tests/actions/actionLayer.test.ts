@@ -1,16 +1,19 @@
 // Phase A basic tests (plan/TESTS.md): a read action executes and returns data; a write
 // action produces a pending-confirmation card instead of executing immediately.
 
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { http } from 'msw'
 import {
+  confirmPendingCommit,
   confirmPendingSign,
   loadInitialData,
+  requestCommitTrade,
   requestSignPlayer,
   startTrade,
   tradeDraftToRequest,
   validateTradeDraft,
 } from '../../src/actions/actionLayer'
+import { COMMITTED_TRADES_KEY, SIGNED_FAS_KEY } from '../../src/services/siteBridge'
 import { API_BASE } from '../../src/services/bballGmClient'
 import type { ContractTier, TradeDraft } from '../../src/types/domain'
 import type { AppEvent } from '../../src/state/types'
@@ -18,6 +21,7 @@ import { server } from '../mocks/server'
 import { allPlayers, allTeams, players, salaryCapFixture, teams, validationResultFixture } from '../fixtures'
 
 beforeAll(() => server.listen({ onUnhandledRequest: 'error' }))
+beforeEach(() => localStorage.clear())
 afterEach(() => server.resetHandlers())
 afterAll(() => server.close())
 
@@ -44,6 +48,7 @@ describe('loadInitialData (read)', () => {
         type: 'INIT_DATA_LOADED',
         teams: allTeams,
         players: allPlayers,
+        effectivePlayers: allPlayers,
         salaryCap: salaryCapFixture,
         draftPicks: [],
       },
@@ -97,6 +102,55 @@ describe('confirmPendingSign', () => {
     await confirmPendingSign(dispatch, pending!, 'chat')
     expect(signedBody).toEqual({ years: 2, firstYearSalary: 3_300_000 })
     expect(events.at(-1)).toMatchObject({ type: 'PLAYER_SIGNED' })
+    // The signing is also recorded in the site's own localStorage so its UI shows it.
+    expect(JSON.parse(localStorage.getItem(SIGNED_FAS_KEY)!)).toMatchObject([
+      { playerId: players.freeAgent.id, contractYears: 2, salary: 3_300_000 },
+    ])
+  })
+})
+
+describe('commit trade (write — guardrail)', () => {
+  const draft: TradeDraft = {
+    sides: [
+      { teamId: 2, playersOut: [16991], picksOut: [] },
+      { teamId: 14, playersOut: [17329], picksOut: [] },
+    ],
+    lastValidation: { isValid: true, teams: [], summary: 'ok', appliedRules: [] },
+  }
+
+  it('requestCommitTrade creates a pending card without touching the site state', () => {
+    const { events, dispatch } = capture()
+    requestCommitTrade(dispatch, draft, 'Celtics send Jaylen Brown; Lakers send Jordan Poole', 'chat')
+    expect(events).toEqual([
+      {
+        type: 'PENDING_COMMIT_CREATED',
+        pending: { kind: 'commit_trade', draft, summary: 'Celtics send Jaylen Brown; Lakers send Jordan Poole' },
+        source: 'chat',
+      },
+    ])
+    expect(localStorage.getItem(COMMITTED_TRADES_KEY)).toBeNull()
+  })
+
+  it("confirmPendingCommit writes the site's committed-trades mapping and dispatches TRADE_COMMITTED", () => {
+    const { events, dispatch } = capture()
+    requestCommitTrade(dispatch, draft, 'summary', 'chat')
+    const pending = events[0].type === 'PENDING_COMMIT_CREATED' ? events[0].pending : null
+    confirmPendingCommit(dispatch, pending!, draft, allPlayers, allTeams, 'ui')
+    expect(events.at(-1)).toMatchObject({ type: 'TRADE_COMMITTED', summary: 'summary' })
+    expect(JSON.parse(localStorage.getItem(COMMITTED_TRADES_KEY)!)).toEqual({
+      playerTeam: { '16991': 14, '17329': 2 },
+      pickTeam: {},
+    })
+  })
+
+  it('cancels the commit when the draft changed since the card was created', () => {
+    const { events, dispatch } = capture()
+    requestCommitTrade(dispatch, draft, 'summary', 'chat')
+    const pending = events[0].type === 'PENDING_COMMIT_CREATED' ? events[0].pending : null
+    const changedDraft: TradeDraft = { ...draft, sides: [draft.sides[0], { ...draft.sides[1], playersOut: [] }] }
+    confirmPendingCommit(dispatch, pending!, changedDraft, allPlayers, allTeams, 'ui')
+    expect(events.at(-1)).toMatchObject({ type: 'PENDING_COMMIT_CANCELLED', reason: 'state_changed' })
+    expect(localStorage.getItem(COMMITTED_TRADES_KEY)).toBeNull()
   })
 })
 

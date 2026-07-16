@@ -34,6 +34,7 @@ export type ParsedIntent =
   | { intent: 'remove_asset'; player: Resolution<Player>; pick: PickPhrase | null }
   | { intent: 'show_trade' }
   | { intent: 'validate_trade' }
+  | { intent: 'commit_trade' }
   | { intent: 'clear_trade' }
   | { intent: 'unknown' }
 
@@ -83,6 +84,8 @@ export function parseMessage(text: string, gazetteer: Gazetteer): ParsedIntent {
   // Trade-flow intents (checked before generic "show" so "show the trade" wins over rosters)
   if (hasToken(norm, 'trade', 'trading')) {
     if (hasToken(norm, 'clear', 'cancel', 'reset')) return { intent: 'clear_trade' }
+    if (hasToken(norm, 'commit', 'execute', 'finalize', 'apply'))
+      return { intent: 'commit_trade' }
     if (hasToken(norm, 'validate', 'legal', 'legality', 'check', 'valid'))
       return { intent: 'validate_trade' }
     if (hasToken(norm, 'start', 'begin', 'between', 'with', 'new'))
@@ -106,6 +109,8 @@ export function parseMessage(text: string, gazetteer: Gazetteer): ParsedIntent {
     if (teams.length >= 2) return { intent: 'start_trade', teams }
     return { intent: 'show_trade' }
   }
+
+  if (hasToken(norm, 'commit')) return { intent: 'commit_trade' }
 
   if (hasToken(norm, 'add', 'send', 'include'))
     return {

@@ -1,5 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
-import { cancelPendingSign, confirmPendingSign } from '../actions/actionLayer'
+import {
+  cancelPendingCommit,
+  cancelPendingSign,
+  confirmPendingCommit,
+  confirmPendingSign,
+} from '../actions/actionLayer'
 import { handleUserMessage } from '../chat/controller'
 import { fmtMoney } from '../chat/templates'
 import { useAppDispatch, useAppState } from '../state/appReducer'
@@ -11,18 +16,46 @@ function PendingCard() {
   const dispatch = useAppDispatch()
   const pending = state.pendingAction
   if (!pending) return null
+
+  const isSign = pending.kind === 'sign_player'
   return (
     <div className="pending-card">
-      <strong>Confirm signing</strong>
-      <p>
-        {pending.playerName} — {pending.tierLabel}, {pending.years} yr{pending.years === 1 ? '' : 's'},{' '}
-        {fmtMoney(pending.firstYearSalary)} first-year salary
-      </p>
+      <strong>{isSign ? 'Confirm signing' : 'Confirm trade commit'}</strong>
+      {pending.kind === 'sign_player' ? (
+        <p>
+          {pending.playerName} — {pending.tierLabel}, {pending.years} yr
+          {pending.years === 1 ? '' : 's'}, {fmtMoney(pending.firstYearSalary)} first-year salary
+        </p>
+      ) : (
+        <p>{pending.summary}. This permanently applies the trade to the site.</p>
+      )}
       <div className="pending-card-buttons">
-        <button className="confirm" onClick={() => void confirmPendingSign(dispatch, pending, 'ui')}>
+        <button
+          className="confirm"
+          onClick={() =>
+            pending.kind === 'sign_player'
+              ? void confirmPendingSign(dispatch, pending, 'ui')
+              : confirmPendingCommit(
+                  dispatch,
+                  pending,
+                  state.tradeDraft,
+                  state.basePlayers,
+                  state.teams,
+                  'ui',
+                )
+          }
+        >
           Confirm
         </button>
-        <button onClick={() => cancelPendingSign(dispatch, pending, 'ui')}>Cancel</button>
+        <button
+          onClick={() =>
+            pending.kind === 'sign_player'
+              ? cancelPendingSign(dispatch, pending, 'ui')
+              : cancelPendingCommit(dispatch, pending, 'ui')
+          }
+        >
+          Cancel
+        </button>
       </div>
     </div>
   )

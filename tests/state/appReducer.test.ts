@@ -11,6 +11,7 @@ function loadedState(): AppState {
     type: 'INIT_DATA_LOADED',
     teams: allTeams,
     players: allPlayers,
+    effectivePlayers: allPlayers,
     salaryCap: salaryCapFixture,
     draftPicks: [],
   })

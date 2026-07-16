@@ -43,6 +43,20 @@ export function narrate(event: AppEvent): string | null {
       return validationResult(event.result)
     case 'TRADE_CLEARED':
       return 'Trade draft cleared.'
+    case 'PENDING_COMMIT_CREATED':
+      return (
+        `Confirmation needed: commit this trade to the site — ${event.pending.summary}. ` +
+        `Use the Confirm button on the card to execute.`
+      )
+    case 'PENDING_COMMIT_CANCELLED':
+      if (event.reason === 'state_changed') {
+        return 'Cancelled the pending trade commit: the trade changed since the request. Please re-request if you still want it.'
+      }
+      return 'Cancelled the pending trade commit.'
+    case 'TRADE_COMMITTED':
+      return `Trade committed on the site: ${event.summary}. The site view has been refreshed.`
+    case 'SITE_CHANGED':
+      return `On the site: ${event.descriptions.join('; ')}.`
     default:
       return null
   }

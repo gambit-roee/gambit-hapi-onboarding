@@ -155,6 +155,46 @@ describe('handleUserMessage', () => {
     if (reply.type === 'BOT_MESSAGE') expect(reply.text).toContain('did you mean')
   })
 
+  it('refuses to commit an unvalidated trade', async () => {
+    const state: AppState = {
+      ...withTrade,
+      tradeDraft: {
+        sides: [
+          { teamId: 2, playersOut: [players.jaylenBrown.id], picksOut: [] },
+          { teamId: 14, playersOut: [], picksOut: [] },
+        ],
+        lastValidation: null,
+      },
+    }
+    const { events, dispatch } = capture()
+    await handleUserMessage('commit the trade', state, dispatch)
+    const reply = events[1]
+    expect(reply.type).toBe('BOT_MESSAGE')
+    if (reply.type === 'BOT_MESSAGE') expect(reply.text).toContain('Validate the trade first')
+    expect(events.some((e) => e.type === 'PENDING_COMMIT_CREATED')).toBe(false)
+  })
+
+  it('creates a confirmation card for a validated legal trade — never commits directly', async () => {
+    const state: AppState = {
+      ...withTrade,
+      tradeDraft: {
+        sides: [
+          { teamId: 2, playersOut: [players.jaylenBrown.id], picksOut: [] },
+          { teamId: 14, playersOut: [players.jordanPoole.id], picksOut: [] },
+        ],
+        lastValidation: { isValid: true, teams: [], summary: 'ok', appliedRules: [] },
+      },
+    }
+    const { events, dispatch } = capture()
+    await handleUserMessage('commit the trade', state, dispatch)
+    expect(events.map((e) => e.type)).toEqual(['USER_MESSAGE', 'PENDING_COMMIT_CREATED'])
+    const pendingEvent = events[1]
+    if (pendingEvent.type === 'PENDING_COMMIT_CREATED') {
+      expect(pendingEvent.pending.summary).toContain('Jaylen Brown')
+      expect(pendingEvent.pending.summary).toContain('Jordan Poole')
+    }
+  })
+
   it('falls back to a help hint on unrecognized input', async () => {
     const { events, dispatch } = capture()
     await handleUserMessage('bake me a cake', loaded, dispatch)

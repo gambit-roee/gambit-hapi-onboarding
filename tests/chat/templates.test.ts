@@ -74,6 +74,7 @@ describe('narrate', () => {
       type: 'PLAYER_SIGNED',
       pending: pendingFixture,
       refreshedPlayers: [],
+      effectivePlayers: [],
       refreshedTeams: [],
       source: 'chat',
     })

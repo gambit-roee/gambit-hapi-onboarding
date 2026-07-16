@@ -4,6 +4,13 @@
 
 import type { Dispatch } from 'react'
 import { ApiError, bballGmClient } from '../services/bballGmClient'
+import {
+  applySiteStateToPlayers,
+  applyTradeToSite,
+  readSiteState,
+  recordSigningOnSite,
+  reloadSiteFrame,
+} from '../services/siteBridge'
 import * as templates from '../chat/templates'
 import type {
   ContractTier,
@@ -13,7 +20,13 @@ import type {
   TradeDraft,
   TradeValidationRequest,
 } from '../types/domain'
-import type { ActionSource, AppEvent, PendingSignAction, TradeAssetRef } from '../state/types'
+import type {
+  ActionSource,
+  AppEvent,
+  PendingCommitTradeAction,
+  PendingSignAction,
+  TradeAssetRef,
+} from '../state/types'
 
 type AppDispatch = Dispatch<AppEvent>
 
@@ -26,6 +39,17 @@ function reportError(dispatch: AppDispatch, err: unknown): void {
   dispatch({ type: 'BOT_MESSAGE', text, details, isError: true })
 }
 
+// Base players + the site's local mutations = what the real site actually displays.
+// If the site's stored data is unreadable, fall back to base data and tell the user.
+function effectiveView(dispatch: AppDispatch, players: Player[], teams: Team[]): Player[] {
+  try {
+    return applySiteStateToPlayers(players, teams, readSiteState())
+  } catch (err) {
+    reportError(dispatch, err)
+    return players
+  }
+}
+
 export async function loadInitialData(dispatch: AppDispatch): Promise<void> {
   try {
     const [teams, players, salaryCap, draftPicks] = await Promise.all([
@@ -34,7 +58,14 @@ export async function loadInitialData(dispatch: AppDispatch): Promise<void> {
       bballGmClient.getSalaryCap(),
       bballGmClient.getDraftPicks(),
     ])
-    dispatch({ type: 'INIT_DATA_LOADED', teams, players, salaryCap, draftPicks })
+    dispatch({
+      type: 'INIT_DATA_LOADED',
+      teams,
+      players,
+      effectivePlayers: effectiveView(dispatch, players, teams),
+      salaryCap,
+      draftPicks,
+    })
   } catch (err) {
     dispatch({
       type: 'INIT_FAILED',
@@ -95,15 +126,38 @@ export async function confirmPendingSign(
       })
       return
     }
-    await bballGmClient.signPlayer(pending.playerId, {
+    const signed = await bballGmClient.signPlayer(pending.playerId, {
       years: pending.years,
       firstYearSalary: pending.firstYearSalary,
     })
+    // Record the signing in the site's own localStorage (like the site does itself) so
+    // its UI shows it after reload. A schema failure here must not undo the API signing.
+    try {
+      recordSigningOnSite({
+        playerId: pending.playerId,
+        playerName: pending.playerName,
+        originalTeamId: pending.snapshot.teamId,
+        signingTeamId: signed.teamId ?? pending.snapshot.teamId,
+        salary: pending.firstYearSalary,
+        contractYears: pending.years,
+        contractType: pending.tierLabel,
+      })
+    } catch (err) {
+      reportError(dispatch, err)
+    }
     const [refreshedPlayers, refreshedTeams] = await Promise.all([
       bballGmClient.getPlayers(),
       bballGmClient.getTeams(),
     ])
-    dispatch({ type: 'PLAYER_SIGNED', pending, refreshedPlayers, refreshedTeams, source })
+    dispatch({
+      type: 'PLAYER_SIGNED',
+      pending,
+      refreshedPlayers,
+      effectivePlayers: effectiveView(dispatch, refreshedPlayers, refreshedTeams),
+      refreshedTeams,
+      source,
+    })
+    reloadSiteFrame()
   } catch (err) {
     dispatch({ type: 'PENDING_SIGN_CANCELLED', pending, reason: 'user', source })
     reportError(dispatch, err)
@@ -193,6 +247,57 @@ export function removeAssetFromTrade(
 
 export function clearTrade(dispatch: AppDispatch, source: ActionSource): void {
   dispatch({ type: 'TRADE_CLEARED', source })
+}
+
+// --- Committing a trade to the REAL site (guarded by a confirmation card) ---
+
+// Does NOT execute the commit — creates the pending card; only an explicit UI
+// confirmation click runs confirmPendingCommit.
+export function requestCommitTrade(
+  dispatch: AppDispatch,
+  draft: TradeDraft,
+  summary: string,
+  source: ActionSource,
+): void {
+  const pending: PendingCommitTradeAction = { kind: 'commit_trade', draft, summary }
+  dispatch({ type: 'PENDING_COMMIT_CREATED', pending, source })
+}
+
+export function confirmPendingCommit(
+  dispatch: AppDispatch,
+  pending: PendingCommitTradeAction,
+  currentDraft: TradeDraft | null,
+  basePlayers: Player[],
+  teams: Team[],
+  source: ActionSource,
+): void {
+  // If the draft changed while the card was open, cancel and require a fresh request
+  // (same guardrail as signing — plan/notes.md Architecture #6, step 4).
+  if (!currentDraft || JSON.stringify(currentDraft) !== JSON.stringify(pending.draft)) {
+    dispatch({ type: 'PENDING_COMMIT_CANCELLED', pending, reason: 'state_changed', source })
+    return
+  }
+  try {
+    applyTradeToSite(pending.draft)
+    dispatch({
+      type: 'TRADE_COMMITTED',
+      summary: pending.summary,
+      effectivePlayers: effectiveView(dispatch, basePlayers, teams),
+      source,
+    })
+    reloadSiteFrame()
+  } catch (err) {
+    dispatch({ type: 'PENDING_COMMIT_CANCELLED', pending, reason: 'user', source })
+    reportError(dispatch, err)
+  }
+}
+
+export function cancelPendingCommit(
+  dispatch: AppDispatch,
+  pending: PendingCommitTradeAction,
+  source: ActionSource,
+): void {
+  dispatch({ type: 'PENDING_COMMIT_CANCELLED', pending, reason: 'user', source })
 }
 
 export function tradeDraftToRequest(draft: TradeDraft): TradeValidationRequest {

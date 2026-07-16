@@ -23,8 +23,9 @@ export interface ChatMessage {
   timestamp: number
 }
 
-// A state-changing action waiting for an explicit UI confirmation click (guardrail —
-// plan/notes.md Architecture #6). Only sign_player hits a mutating remote endpoint today.
+// State-changing actions waiting for an explicit UI confirmation click (guardrail —
+// plan/notes.md Architecture #6): signing hits the mutating remote endpoint; committing a
+// trade permanently alters the real site's stored league state.
 export interface PendingSignAction {
   kind: 'sign_player'
   playerId: number
@@ -41,6 +42,16 @@ export interface PendingSignAction {
   }
 }
 
+export interface PendingCommitTradeAction {
+  kind: 'commit_trade'
+  // Snapshot of the draft at card creation; if the live draft changed by confirm time,
+  // the commit is cancelled and must be re-requested.
+  draft: TradeDraft
+  summary: string
+}
+
+export type PendingAction = PendingSignAction | PendingCommitTradeAction
+
 export interface TradeAssetRef {
   type: 'player' | 'pick'
   id: number
@@ -51,7 +62,8 @@ export type AppEvent =
   | {
       type: 'INIT_DATA_LOADED'
       teams: Team[]
-      players: Player[]
+      players: Player[] // base API data
+      effectivePlayers: Player[] // base + the site's local mutations applied
       salaryCap: SalaryCapInfo
       draftPicks: DraftPick[]
     }
@@ -71,9 +83,24 @@ export type AppEvent =
       type: 'PLAYER_SIGNED'
       pending: PendingSignAction
       refreshedPlayers: Player[]
+      effectivePlayers: Player[]
       refreshedTeams: Team[]
       source: ActionSource
     }
+  | { type: 'PENDING_COMMIT_CREATED'; pending: PendingCommitTradeAction; source: ActionSource }
+  | {
+      type: 'PENDING_COMMIT_CANCELLED'
+      pending: PendingCommitTradeAction
+      reason: 'user' | 'state_changed'
+      source: ActionSource
+    }
+  | {
+      type: 'TRADE_COMMITTED'
+      summary: string
+      effectivePlayers: Player[]
+      source: ActionSource
+    }
+  | { type: 'SITE_CHANGED'; descriptions: string[]; effectivePlayers: Player[] }
   | {
       type: 'TRADE_STARTED'
       teamA: { id: number; label: string }
@@ -101,12 +128,15 @@ export interface AppState {
   loading: boolean
   loadError: string | null
   teams: Team[]
+  // Raw API data; `players` is the effective view (base + the site's local mutations),
+  // which is what the gazetteer, templates, and trade logic all read.
+  basePlayers: Player[]
   players: Player[]
   salaryCap: SalaryCapInfo | null
   draftPicks: DraftPick[]
   selectedTeamId: number | null
   tradeDraft: TradeDraft | null
-  pendingAction: PendingSignAction | null
+  pendingAction: PendingAction | null
   messages: ChatMessage[]
 }
 
@@ -114,6 +144,7 @@ export const initialState: AppState = {
   loading: true,
   loadError: null,
   teams: [],
+  basePlayers: [],
   players: [],
   salaryCap: null,
   draftPicks: [],
