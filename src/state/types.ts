@@ -4,6 +4,7 @@ import type {
   SalaryCapInfo,
   Team,
   TradeDraft,
+  TradeSide,
   TradeValidationResult,
 } from '../types/domain'
 
@@ -105,6 +106,16 @@ export type AppEvent =
       type: 'TRADE_STARTED'
       teamA: { id: number; label: string }
       teamB: { id: number; label: string }
+      source: ActionSource
+    }
+  // A whole trade proposed in one message ("trade X and Y to Boston for Z") — builds the
+  // complete draft atomically so narration and the stale-commit guard see one change.
+  | {
+      type: 'TRADE_PROPOSED'
+      teamA: { id: number; label: string }
+      teamB: { id: number; label: string }
+      sides: [TradeSide, TradeSide]
+      summary: string
       source: ActionSource
     }
   | {

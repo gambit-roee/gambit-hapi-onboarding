@@ -39,6 +39,30 @@ describe('appReducer', () => {
     expect(state.messages.at(-1)).toMatchObject({ kind: 'user', text: 'show teams' })
   })
 
+  it('builds a complete draft atomically from a one-message proposal and narrates it', () => {
+    const state = appReducer(loadedState(), {
+      type: 'TRADE_PROPOSED',
+      teamA: { id: 2, label: 'Boston Celtics' },
+      teamB: { id: 14, label: 'Los Angeles Lakers' },
+      sides: [
+        { teamId: 2, playersOut: [16991], picksOut: [301] },
+        { teamId: 14, playersOut: [17329], picksOut: [] },
+      ],
+      summary: 'Boston Celtics send Jaylen Brown, Celtics 2027 R1; Los Angeles Lakers send Jordan Poole',
+      source: 'chat',
+    })
+    expect(state.tradeDraft).toEqual({
+      sides: [
+        { teamId: 2, playersOut: [16991], picksOut: [301] },
+        { teamId: 14, playersOut: [17329], picksOut: [] },
+      ],
+      lastValidation: null,
+    })
+    expect(state.messages.at(-1)).toMatchObject({ kind: 'event' })
+    expect(state.messages.at(-1)?.text).toContain('Trade proposed')
+    expect(state.messages.at(-1)?.text).not.toContain('{')
+  })
+
   it('starts a trade draft with two empty sides and narrates it', () => {
     const state = withTrade(loadedState())
     expect(state.tradeDraft).toEqual({

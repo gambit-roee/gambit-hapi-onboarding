@@ -93,6 +93,12 @@ export function appReducer(state: AppState, event: AppEvent): AppState {
         },
         messages: withNarration(state, event),
       }
+    case 'TRADE_PROPOSED':
+      return {
+        ...state,
+        tradeDraft: { sides: event.sides, lastValidation: null },
+        messages: withNarration(state, event),
+      }
     case 'TRADE_ASSET_ADDED': {
       if (!state.tradeDraft) return state
       const draft = updateSide(state.tradeDraft, event.fromTeamId, (side) =>

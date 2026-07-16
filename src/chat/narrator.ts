@@ -35,6 +35,8 @@ export function narrate(event: AppEvent): string | null {
     }
     case 'TRADE_STARTED':
       return `Trade started between the ${event.teamA.label} and the ${event.teamB.label}.`
+    case 'TRADE_PROPOSED':
+      return `Trade proposed (${event.teamA.label} ↔ ${event.teamB.label}): ${event.summary}.`
     case 'TRADE_ASSET_ADDED':
       return `Added to the trade: ${event.asset.label}, ${event.fromTeamLabel} → ${event.toTeamLabel}.`
     case 'TRADE_ASSET_REMOVED':

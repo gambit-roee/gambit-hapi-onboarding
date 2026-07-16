@@ -192,6 +192,23 @@ export function startTrade(dispatch: AppDispatch, teamA: Team, teamB: Team, sour
   })
 }
 
+// A fully-resolved one-message proposal (controller has already resolved every entity and
+// routed each asset to its owner's side) — dispatches one atomic draft-building event.
+export function proposeTrade(
+  dispatch: AppDispatch,
+  proposal: { teamA: Team; teamB: Team; sides: TradeDraft['sides']; summary: string },
+  source: ActionSource,
+): void {
+  dispatch({
+    type: 'TRADE_PROPOSED',
+    teamA: { id: proposal.teamA.id, label: templates.teamLabel(proposal.teamA) },
+    teamB: { id: proposal.teamB.id, label: templates.teamLabel(proposal.teamB) },
+    sides: proposal.sides,
+    summary: proposal.summary,
+    source,
+  })
+}
+
 export function addPlayerToTrade(
   dispatch: AppDispatch,
   player: Player,

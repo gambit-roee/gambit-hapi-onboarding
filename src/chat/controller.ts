@@ -8,7 +8,7 @@ import * as actions from '../actions/actionLayer'
 import type { Player, Team, TradeDraft } from '../types/domain'
 import type { AppEvent, AppState } from '../state/types'
 import { buildGazetteer, type Resolution } from './gazetteer'
-import { parseMessage, type PickPhrase } from './nlu'
+import { parseMessage, type ParsedIntent, type PickPhrase } from './nlu'
 import * as templates from './templates'
 
 const HELP_TEXT = [
@@ -20,6 +20,7 @@ const HELP_TEXT = [
   '  "salary cap" — the league cap sheet',
   '  "contract options for <player>" — what a free agent can be offered',
   '  "sign <player> to the minimum/MLE/max" — signing (asks for confirmation)',
+  '  "trade <player> and a 2027 first to <team> for <player>" — a whole trade in one message',
   '  "start a trade between <team> and <team>"',
   '  "add <player> to the trade" / "add the 2027 first round pick"',
   '  "remove <player> from the trade"',
@@ -95,15 +96,15 @@ async function handleSign(
   actions.requestSignPlayer(dispatch, player, tier, 'chat')
 }
 
-function handleAddPick(
-  dispatch: Dispatch<AppEvent>,
+// All tradable picks owned by either trade team that match a pick phrase (owner/year/round).
+function filterPickCandidates(
   state: AppState,
-  draft: TradeDraft,
+  teamA: Team,
+  teamB: Team,
   pick: PickPhrase,
-): void {
-  const [teamA, teamB] = sideTeams(state, draft)
+): AppState['draftPicks'] {
   const owner = pick.team.status === 'found' ? pick.team.entity : null
-  const candidates = state.draftPicks.filter(
+  return state.draftPicks.filter(
     (p) =>
       p.isTradable &&
       (p.currentTeamId === teamA.id || p.currentTeamId === teamB.id) &&
@@ -111,6 +112,16 @@ function handleAddPick(
       (pick.year ? p.year === pick.year : true) &&
       (pick.round ? p.round === pick.round : true),
   )
+}
+
+function handleAddPick(
+  dispatch: Dispatch<AppEvent>,
+  state: AppState,
+  draft: TradeDraft,
+  pick: PickPhrase,
+): void {
+  const [teamA, teamB] = sideTeams(state, draft)
+  const candidates = filterPickCandidates(state, teamA, teamB, pick)
   if (candidates.length === 0) {
     bot(dispatch, 'Neither trade team owns a tradable pick matching that description.')
     return
@@ -127,6 +138,150 @@ function handleAddPick(
   const from = chosen.currentTeamId === teamA.id ? teamA : teamB
   const to = from.id === teamA.id ? teamB : teamA
   actions.addPickToTrade(dispatch, chosen, from, to, 'chat')
+}
+
+// One-message full-trade proposal. Resolution is ALL-OR-NOTHING: if any team, player, or
+// pick fails to resolve uniquely, nothing is dispatched and ONE clarification message lists
+// every failing phrase — a half-understood trade is never applied (never guess, decision #8).
+// Routing is fact-based: each asset lands on the side of the team that actually owns it.
+async function handleProposeTrade(
+  dispatch: Dispatch<AppEvent>,
+  state: AppState,
+  parsed: Extract<ParsedIntent, { intent: 'propose_trade' }>,
+): Promise<void> {
+  if (state.tradeDraft) {
+    bot(dispatch, 'A trade is already in progress — "clear the trade" first to start a new one.')
+    return
+  }
+  const problems: string[] = []
+
+  // Named teams (either may be absent — then inferred from asset ownership below).
+  const namedTeams: Team[] = []
+  for (const res of [parsed.teamA, parsed.teamB]) {
+    if (!res) continue
+    if (res.status === 'found') namedTeams.push(res.entity)
+    else if (res.status === 'ambiguous')
+      problems.push(
+        `more than one team matches — did you mean: ${res.candidates.map(templates.teamLabel).join(', ')}?`,
+      )
+    else if (res.suggestions.length > 0)
+      problems.push(
+        `I couldn't identify one of the teams — did you mean ${res.suggestions.map(templates.teamLabel).join(' or ')}?`,
+      )
+    else problems.push("I couldn't identify one of the teams.")
+  }
+
+  // Players: every phrase must resolve uniquely to a tradable (non-free-agent) player.
+  const resolvedPlayers: Player[] = []
+  const pickPhrases: { raw: string; pick: PickPhrase }[] = []
+  for (const asset of [...parsed.outAssets, ...parsed.inAssets]) {
+    if (asset.kind === 'pick') {
+      pickPhrases.push(asset)
+      continue
+    }
+    const r = asset.player
+    if (r.status === 'found') {
+      if (r.entity.signingStatus === 'free-agent')
+        problems.push(`${r.entity.name} is a free agent — free agents can't be traded.`)
+      else resolvedPlayers.push(r.entity)
+    } else if (r.status === 'ambiguous')
+      problems.push(
+        `"${asset.raw}" matches several players: ${r.candidates.map((p) => p.name).join(', ')} — use the full name.`,
+      )
+    else if (r.suggestions.length > 0)
+      problems.push(`"${asset.raw}" — did you mean ${r.suggestions.map((p) => p.name).join(' or ')}?`)
+    else problems.push(`"${asset.raw}" — I couldn't find a player by that name.`)
+  }
+
+  // The named teams plus the resolved players' owners must come out to exactly two teams.
+  const involved = new Map<number, Team>()
+  for (const t of namedTeams) involved.set(t.id, t)
+  for (const player of resolvedPlayers) {
+    const owner = state.teams.find((t) => t.id === player.teamId)
+    if (owner) involved.set(owner.id, owner)
+  }
+  let teamPair: [Team, Team] | null = null
+  if (problems.length === 0) {
+    if (involved.size === 2) {
+      const [x, y] = [...involved.values()]
+      // Side A is the named sending team when given, else the first out-asset's owner.
+      const firstOut = parsed.outAssets
+        .map((a) => (a.kind === 'player' && a.player.status === 'found' ? a.player.entity : null))
+        .find((p): p is Player => p !== null)
+      const aId =
+        parsed.teamA?.status === 'found'
+          ? parsed.teamA.entity.id
+          : (firstOut?.teamId ?? (parsed.teamB?.status === 'found' && parsed.teamB.entity.id === x.id ? y.id : x.id))
+      teamPair = aId === x.id ? [x, y] : [y, x]
+    } else if (involved.size < 2) {
+      problems.push(
+        "I couldn't tell which two teams are trading — name both teams, or include a player from each side.",
+      )
+    } else {
+      problems.push(
+        `that involves ${involved.size} teams (${[...involved.values()].map(templates.teamLabel).join(', ')}) — I can only build two-team trades.`,
+      )
+    }
+  }
+
+  // Picks resolve against the two teams' owned tradable picks (same rules as handleAddPick).
+  const resolvedPicks: { id: number; currentTeamId: number }[] = []
+  if (teamPair) {
+    for (const { raw, pick } of pickPhrases) {
+      const candidates = filterPickCandidates(state, teamPair[0], teamPair[1], pick)
+      if (candidates.length === 1) resolvedPicks.push(candidates[0])
+      else if (candidates.length === 0)
+        problems.push(`"${raw}" — neither team owns a tradable pick matching that description.`)
+      else
+        problems.push(
+          `"${raw}" matches several picks: ${candidates
+            .slice(0, 6)
+            .map((p) => `${p.currentTeamName} ${templates.pickLabel(p)}`)
+            .join(', ')} — include the team, year and round.`,
+        )
+    }
+  }
+
+  if (problems.length > 0 || !teamPair) {
+    bot(
+      dispatch,
+      [
+        "I couldn't build that trade:",
+        ...problems.map((p) => `  • ${p}`),
+        'Nothing was applied — adjust and resend the whole trade.',
+      ].join('\n'),
+    )
+    return
+  }
+
+  const [a, b] = teamPair
+  const sides: TradeDraft['sides'] = [
+    { teamId: a.id, playersOut: [], picksOut: [] },
+    { teamId: b.id, playersOut: [], picksOut: [] },
+  ]
+  for (const player of resolvedPlayers) {
+    const side = sides[player.teamId === a.id ? 0 : 1]
+    if (!side.playersOut.includes(player.id)) side.playersOut.push(player.id)
+  }
+  for (const pick of resolvedPicks) {
+    const side = sides[pick.currentTeamId === a.id ? 0 : 1]
+    if (!side.picksOut.includes(pick.id)) side.picksOut.push(pick.id)
+  }
+
+  const describeSide = (side: TradeDraft['sides'][number], team: Team) => {
+    const names = [
+      ...side.playersOut.map((id) => state.players.find((p) => p.id === id)?.name ?? `player #${id}`),
+      ...side.picksOut.map(pickNameLookup(state)),
+    ]
+    return names.length > 0 ? `${templates.teamLabel(team)} send ${names.join(', ')}` : null
+  }
+  const summary = [describeSide(sides[0], a), describeSide(sides[1], b)]
+    .filter((s): s is string => s !== null)
+    .join('; ')
+
+  actions.proposeTrade(dispatch, { teamA: a, teamB: b, sides, summary }, 'chat')
+  // Mirror the site's own auto-validate so the commit gate works without an extra turn.
+  await actions.validateTradeDraft(dispatch, { sides, lastValidation: null }, 'chat')
 }
 
 function findAssetInDraft(
@@ -226,6 +381,10 @@ export async function handleUserMessage(
       actions.startTrade(dispatch, parsed.teams[0], parsed.teams[1], 'chat')
       return
     }
+
+    case 'propose_trade':
+      await handleProposeTrade(dispatch, state, parsed)
+      return
 
     case 'add_asset': {
       const draft = requireDraft(dispatch, state)

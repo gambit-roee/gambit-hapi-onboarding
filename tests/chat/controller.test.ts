@@ -7,7 +7,7 @@ import { handleUserMessage } from '../../src/chat/controller'
 import { API_BASE } from '../../src/services/bballGmClient'
 import { initialState, type AppEvent, type AppState } from '../../src/state/types'
 import { server } from '../mocks/server'
-import { allPlayers, allTeams, players, salaryCapFixture } from '../fixtures'
+import { allPlayers, allTeams, makePick, players, salaryCapFixture } from '../fixtures'
 
 beforeAll(() => server.listen({ onUnhandledRequest: 'error' }))
 afterEach(() => server.resetHandlers())
@@ -193,6 +193,113 @@ describe('handleUserMessage', () => {
       expect(pendingEvent.pending.summary).toContain('Jaylen Brown')
       expect(pendingEvent.pending.summary).toContain('Jordan Poole')
     }
+  })
+
+  describe('propose_trade (one-message full trade)', () => {
+    it('builds the whole draft atomically and auto-validates', async () => {
+      const { events, dispatch } = capture()
+      await handleUserMessage(
+        'Lakers trade Jordan Poole to Boston for Jaylen Brown',
+        loaded,
+        dispatch,
+      )
+      expect(events.map((e) => e.type)).toEqual([
+        'USER_MESSAGE',
+        'TRADE_PROPOSED',
+        'TRADE_VALIDATED',
+      ])
+      const proposed = events[1]
+      if (proposed.type === 'TRADE_PROPOSED') {
+        expect(proposed.teamA.id).toBe(14) // Lakers named as sender → side A
+        expect(proposed.teamB.id).toBe(2)
+        expect(proposed.sides[0]).toEqual({
+          teamId: 14,
+          playersOut: [players.jordanPoole.id],
+          picksOut: [],
+        })
+        expect(proposed.sides[1]).toEqual({
+          teamId: 2,
+          playersOut: [players.jaylenBrown.id],
+          picksOut: [],
+        })
+        expect(proposed.summary).toContain('Jordan Poole')
+        expect(proposed.summary).toContain('Jaylen Brown')
+      }
+    })
+
+    it('infers both teams from the players when no team is named', async () => {
+      const { events, dispatch } = capture()
+      await handleUserMessage('trade Jaylen Brown for Jordan Poole', loaded, dispatch)
+      const proposed = events[1]
+      expect(proposed.type).toBe('TRADE_PROPOSED')
+      if (proposed.type === 'TRADE_PROPOSED') {
+        expect(proposed.teamA.id).toBe(2) // first out-asset's owner (Celtics) → side A
+        expect(proposed.teamB.id).toBe(14)
+      }
+    })
+
+    it('routes each asset by its actual owner, even against the sentence order', async () => {
+      // Chris Paul is a Laker; the user puts him on the incoming side of a Lakers trade.
+      const { events, dispatch } = capture()
+      await handleUserMessage('trade Jordan Poole for Chris Paul', loaded, dispatch)
+      const proposed = events[1]
+      expect(proposed.type).toBe('BOT_MESSAGE') // both on the same team → not two teams
+      if (proposed.type === 'BOT_MESSAGE') {
+        expect(proposed.text).toContain("couldn't tell which two teams")
+      }
+    })
+
+    it('resolves a pick phrase against the two teams and includes it', async () => {
+      const state: AppState = { ...loaded, draftPicks: [makePick()] } // Celtics 2027 R1
+      const { events, dispatch } = capture()
+      await handleUserMessage(
+        'trade Jaylen Brown and the 2027 first round pick for Jordan Poole',
+        state,
+        dispatch,
+      )
+      const proposed = events[1]
+      expect(proposed.type).toBe('TRADE_PROPOSED')
+      if (proposed.type === 'TRADE_PROPOSED') {
+        expect(proposed.sides[0]).toEqual({
+          teamId: 2,
+          playersOut: [players.jaylenBrown.id],
+          picksOut: [301],
+        })
+      }
+    })
+
+    it('is all-or-nothing: one bad name means no dispatch and one combined clarification', async () => {
+      const { events, dispatch } = capture()
+      await handleUserMessage(
+        'trade Jaylen Brown and Jordn Pool for Jordan Poole',
+        loaded,
+        dispatch,
+      )
+      expect(events.map((e) => e.type)).toEqual(['USER_MESSAGE', 'BOT_MESSAGE'])
+      const reply = events[1]
+      if (reply.type === 'BOT_MESSAGE') {
+        expect(reply.text).toContain("couldn't build that trade")
+        expect(reply.text).toContain('Nothing was applied')
+        expect(reply.text).toContain('jordn pool')
+      }
+    })
+
+    it('refuses free agents in a proposal', async () => {
+      const { events, dispatch } = capture()
+      await handleUserMessage('trade Malik Beasley for Jordan Poole', loaded, dispatch)
+      const reply = events[1]
+      expect(reply.type).toBe('BOT_MESSAGE')
+      if (reply.type === 'BOT_MESSAGE') expect(reply.text).toContain('free agent')
+      expect(events.some((e) => e.type === 'TRADE_PROPOSED')).toBe(false)
+    })
+
+    it('refuses a proposal while a trade is already in progress', async () => {
+      const { events, dispatch } = capture()
+      await handleUserMessage('trade Jaylen Brown for Jordan Poole', withTrade, dispatch)
+      const reply = events[1]
+      expect(reply.type).toBe('BOT_MESSAGE')
+      if (reply.type === 'BOT_MESSAGE') expect(reply.text).toContain('already in progress')
+    })
   })
 
   it('falls back to a help hint on unrecognized input', async () => {
