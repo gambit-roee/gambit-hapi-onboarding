@@ -47,6 +47,11 @@ export function narrate(event: AppEvent): string | null {
       return validationResult(event.result)
     case 'TRADE_CLEARED':
       return 'Trade draft cleared.'
+    case 'TRADE_SEED_STARTED':
+      return (
+        `Opened the trade machine with the ${event.seed.player.teamName} ` +
+        `(via ${event.seed.player.name}) — who's on the other side?`
+      )
     case 'PENDING_COMMIT_CREATED':
       return (
         `Confirmation needed: commit this trade to the site — ${event.pending.summary}. ` +

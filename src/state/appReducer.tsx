@@ -100,6 +100,7 @@ export function appReducer(state: AppState, event: AppEvent): AppState {
       return {
         ...state,
         tradeDraft: { sides: event.sides, lastValidation: null },
+        pendingTradeSeed: null, // the real two-sided draft now exists — the seed is spent
         messages: withNarration(state, event),
       }
     case 'TRADE_ASSET_ADDED': {
@@ -109,7 +110,12 @@ export function appReducer(state: AppState, event: AppEvent): AppState {
           ? { ...side, playersOut: [...new Set([...side.playersOut, event.asset.id])] }
           : { ...side, picksOut: [...new Set([...side.picksOut, event.asset.id])] },
       )
-      return { ...state, tradeDraft: draft, messages: withNarration(state, event) }
+      return {
+        ...state,
+        tradeDraft: draft,
+        lastAddedAsset: { fromTeamId: event.fromTeamId, asset: event.asset },
+        messages: withNarration(state, event),
+      }
     }
     case 'TRADE_ASSET_REMOVED': {
       if (!state.tradeDraft) return state
@@ -118,7 +124,7 @@ export function appReducer(state: AppState, event: AppEvent): AppState {
           ? { ...side, playersOut: side.playersOut.filter((id) => id !== event.asset.id) }
           : { ...side, picksOut: side.picksOut.filter((id) => id !== event.asset.id) },
       )
-      return { ...state, tradeDraft: draft, messages: withNarration(state, event) }
+      return { ...state, tradeDraft: draft, lastAddedAsset: null, messages: withNarration(state, event) }
     }
     case 'TRADE_VALIDATED': {
       if (!state.tradeDraft) return state
@@ -129,11 +135,28 @@ export function appReducer(state: AppState, event: AppEvent): AppState {
       }
     }
     case 'TRADE_CLEARED':
-      return { ...state, tradeDraft: null, chatFocus: null, messages: withNarration(state, event) }
+      return {
+        ...state,
+        tradeDraft: null,
+        chatFocus: null,
+        pendingTradeSeed: null,
+        lastAddedAsset: null,
+        messages: withNarration(state, event),
+      }
     case 'SUGGESTION_OFFERED':
       return { ...state, pendingSuggestion: event.corrected }
     case 'SUGGESTION_CLEARED':
       return { ...state, pendingSuggestion: null }
+    case 'INTENT_CHOICE_OFFERED':
+      return { ...state, pendingIntentChoice: event.choice }
+    case 'INTENT_CHOICE_CLEARED':
+      return { ...state, pendingIntentChoice: null }
+    case 'TRADE_SEED_STARTED':
+      return { ...state, pendingTradeSeed: event.seed, chatFocus: 'trade', messages: withNarration(state, event) }
+    case 'TRADE_SEED_CLEARED':
+      return { ...state, pendingTradeSeed: null }
+    case 'PLAYER_MENTIONED':
+      return { ...state, lastMentionedPlayer: event.player }
     case 'SITE_BUILDER_SYNC_STARTED':
       return { ...state, siteSync: 'syncing' }
     case 'SITE_BUILDER_SYNCED':

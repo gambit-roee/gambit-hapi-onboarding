@@ -59,6 +59,27 @@ export interface TradeAssetRef {
   label: string
 }
 
+// A single bare name in trade context is ambiguous ("add to the trade" vs. "just show me
+// their info") — offered as an explicit two-way choice, resolved the same "any other reply
+// discards it" way as pendingSuggestion, never guessed.
+export interface PendingIntentChoice {
+  player: Player
+  raw: string
+}
+
+// "Side A is known (a player's own team), waiting for the other side" — deliberately NOT a
+// change to TradeDraft's fixed two-team schema. Cleared once the real draft is built, or by
+// clearing the trade, or replaced by naming a different single player before it resolves.
+export interface PendingTradeSeed {
+  teamId: number
+  player: Player
+}
+
+export interface LastAddedAsset {
+  fromTeamId: number
+  asset: TradeAssetRef
+}
+
 export type AppEvent =
   | {
       type: 'INIT_DATA_LOADED'
@@ -140,6 +161,18 @@ export type AppEvent =
   // Cleared by ANY next message (accepting runs it; anything else discards it).
   | { type: 'SUGGESTION_OFFERED'; corrected: string }
   | { type: 'SUGGESTION_CLEARED' }
+  // A single bare player name in trade context is ambiguous ("add to the trade" vs. "just
+  // show me their info") — offered as an explicit two-way choice, same "any other reply
+  // discards it" convention as SUGGESTION_OFFERED/CLEARED.
+  | { type: 'INTENT_CHOICE_OFFERED'; choice: PendingIntentChoice }
+  | { type: 'INTENT_CHOICE_CLEARED' }
+  // "Side A is known (a player's own team), waiting for the other side" — a single bare
+  // player name starting a trade with no draft open yet.
+  | { type: 'TRADE_SEED_STARTED'; seed: PendingTradeSeed; source: ActionSource }
+  | { type: 'TRADE_SEED_CLEARED' }
+  // A player was uniquely resolved (view card, draft add, or the intent-choice ask) —
+  // enables pronoun-style references ("remove him") to the most recently discussed player.
+  | { type: 'PLAYER_MENTIONED'; player: Player }
   // Projection of the draft into the real site's trade builder (siteDriver). Failure is
   // fail-loud: the reducer appends a visible error line; chat state itself never rolls back.
   | { type: 'SITE_BUILDER_SYNC_STARTED' }
@@ -167,6 +200,19 @@ export interface AppState {
   // Conversational focus. The chat is in TRADE CONTEXT when this is 'trade' OR a draft
   // exists — bare entity names then read as trade assets instead of view requests.
   chatFocus: 'trade' | null
+  // Outstanding "trade or info?" ask for a single bare player name in trade context.
+  // Resolved by the next message; any non-matching reply discards it (pendingSuggestion
+  // convention).
+  pendingIntentChoice: PendingIntentChoice | null
+  // "Side A is known, waiting for the other side" — set when a single player starts a
+  // trade with no draft open yet. Cleared once the real draft is built, by clearing the
+  // trade, or replaced by naming a different single player before it resolves.
+  pendingTradeSeed: PendingTradeSeed | null
+  // The most recently uniquely-resolved player — enables pronoun references ("remove him").
+  lastMentionedPlayer: Player | null
+  // The most recently added draft asset — powers plain "undo"/"remove that" and one-message
+  // corrections ("no, I meant X"). Cleared on removal or a fresh/cleared trade.
+  lastAddedAsset: LastAddedAsset | null
 }
 
 export const initialState: AppState = {
@@ -184,4 +230,8 @@ export const initialState: AppState = {
   siteSync: 'synced',
   pendingSuggestion: null,
   chatFocus: null,
+  pendingIntentChoice: null,
+  pendingTradeSeed: null,
+  lastMentionedPlayer: null,
+  lastAddedAsset: null,
 }

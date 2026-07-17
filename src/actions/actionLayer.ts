@@ -19,6 +19,7 @@ import {
   DriverError,
   hasSiteWindow,
   markBuilderSynced,
+  seedTradeSide,
   showPlayerOnSite,
   showPlayersOnSite,
   showSalaryCapOnSite,
@@ -250,6 +251,28 @@ export function viewTradeMachineOnSite(dispatch: AppDispatch): Promise<boolean> 
 // Bare "trade": enter the chat's trade context (narrated once by the reducer).
 export function openTradeMachine(dispatch: AppDispatch, source: ActionSource): void {
   dispatch({ type: 'TRADE_MACHINE_OPENED', source })
+}
+
+// A single bare player name starting a trade with no draft yet: side A is known (the
+// player's own team), waiting for the other side. Sets the chat-side seed immediately and,
+// best-effort, drives the real site to select team A + the player — a failure here is
+// silent (nothing to narrate as an error over): the full applyPlanToBuilder replay fixes up
+// the site view anyway once side B is named and the real TradeDraft is built.
+export function startTradeSeed(
+  dispatch: AppDispatch,
+  team: Team,
+  player: Player,
+  source: ActionSource,
+): void {
+  dispatch({ type: 'TRADE_SEED_STARTED', seed: { teamId: team.id, player }, source })
+  if (hasSiteWindow()) {
+    seedTradeSide({ id: team.id, abbreviation: team.abbreviation, name: team.name }, player.name).catch(
+      () => {
+        // Best-effort only — the full applyPlanToBuilder replay fixes up the site view
+        // once side B is known, so a failed seed here is never reported as an error.
+      },
+    )
+  }
 }
 
 // "Show the trade" = re-project the draft into the site's builder (idempotent full replay,

@@ -278,6 +278,49 @@ async function applyPlan(plan: BuilderPlan): Promise<void> {
   }
 }
 
+// Seeds ONE side of a trade: a single bare player name starting a trade with no second side
+// named yet. Only team A's slot-1 click is required (reused from applyPlan's first step);
+// selecting the player's own row is best-effort, since whether the site renders team A's
+// roster panel standalone — before a second team is picked — is UNCONFIRMED against the live
+// site (no spike has probed it). If the panel or row never appears within a short probe
+// budget, nothing is lost: the full applyPlanToBuilder replay re-selects the player anyway
+// once side B is known and the real two-sided TradeDraft is built.
+async function doSeedTradeSide(teamA: PlanTeam, playerName: string): Promise<void> {
+  await resetToLanding()
+
+  const findTrigger = () => allButtons(siteDocument()).find((b) => ANCHOR.selectTeam.test(textOf(b)))
+  await clickUntil(
+    `select ${teamA.abbreviation}`,
+    () =>
+      allButtons(siteDocument()).find(
+        (b) => ANCHOR.standingsRecord.test(textOf(b)) && textOf(b).includes(teamA.abbreviation),
+      ),
+    findTrigger,
+  )
+
+  // Short, non-blocking probe (not the default step timeout) — an unconfirmed behavior
+  // should fail fast, not stall the seed for the full 8s step budget.
+  const probeMs = Math.min(1500, driverTiming.timeoutMs)
+  const panelAppeared = await tryWait(() => panelFor(siteDocument(), teamA) !== null, probeMs)
+  if (!panelAppeared) return
+
+  const panel = panelFor(siteDocument(), teamA)
+  const row = panel ? findRowButton(panel, playerName) : null
+  if (!row) return
+
+  const before = occurrences(panel!, playerName)
+  row.click()
+  // Best-effort verify too — if it doesn't confirm, the later full replay still fixes it up.
+  await tryWait(() => {
+    const p = panelFor(siteDocument(), teamA)
+    return p !== null && occurrences(p, playerName) > before
+  }, probeMs)
+}
+
+export function seedTradeSide(teamA: PlanTeam, playerName: string): Promise<void> {
+  return enqueueSiteTask(() => doSeedTradeSide(teamA, playerName))
+}
+
 // Applies a plan (or, with null, just resets the builder). Best-effort cleanup on failure:
 // one reset attempt so a half-built trade isn't left on screen, then the error propagates.
 export async function applyPlanToBuilder(plan: BuilderPlan | null): Promise<void> {

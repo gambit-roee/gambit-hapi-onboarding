@@ -6,8 +6,8 @@
 import type { Dispatch } from 'react'
 import * as actions from '../actions/actionLayer'
 import type { Player, Team, TradeDraft } from '../types/domain'
-import type { AppEvent, AppState } from '../state/types'
-import { buildGazetteer, normalize, type Resolution } from './gazetteer'
+import type { AppEvent, AppState, LastAddedAsset, PendingTradeSeed } from '../state/types'
+import { buildGazetteer, normalize, resolvePlayer, type Resolution } from './gazetteer'
 import {
   parseMessage,
   type AssetPhrase,
@@ -130,12 +130,12 @@ function filterPickCandidates(
   )
 }
 
-function handleAddPick(
+async function handleAddPick(
   dispatch: Dispatch<AppEvent>,
   state: AppState,
   draft: TradeDraft,
   pick: PickPhrase,
-): void {
+): Promise<void> {
   const [teamA, teamB] = sideTeams(state, draft)
   const candidates = filterPickCandidates(state, teamA, teamB, pick)
   if (candidates.length === 0) {
@@ -154,6 +154,42 @@ function handleAddPick(
   const from = chosen.currentTeamId === teamA.id ? teamA : teamB
   const to = from.id === teamA.id ? teamB : teamA
   actions.addPickToTrade(dispatch, chosen, from, to, 'chat')
+  await revalidate(dispatch, withAssetAdded(draft, from.id, 'pick', chosen.id))
+}
+
+// Removal counterpart of handleAddPick — remove_asset never had a pick path before (only
+// findAssetInDraft/players), so this mirrors the same candidate-filtering shape, restricted
+// to picks that are actually IN the draft (not just tradable/owned).
+async function handleRemovePick(
+  dispatch: Dispatch<AppEvent>,
+  state: AppState,
+  draft: TradeDraft,
+  pick: PickPhrase,
+): Promise<void> {
+  const [teamA, teamB] = sideTeams(state, draft)
+  const inDraft = new Set([...draft.sides[0].picksOut, ...draft.sides[1].picksOut])
+  const candidates = filterPickCandidates(state, teamA, teamB, pick).filter((p) => inDraft.has(p.id))
+  if (candidates.length === 0) {
+    bot(dispatch, 'No pick matching that description is currently in the trade.')
+    return
+  }
+  if (candidates.length > 1) {
+    const list = candidates
+      .slice(0, 6)
+      .map((p) => `  ${p.currentTeamName} ${templates.pickLabel(p)}`)
+      .join('\n')
+    bot(dispatch, `Which pick exactly? Matching picks in the trade:\n${list}\nInclude the team, year and round.`)
+    return
+  }
+  const chosen = candidates[0]
+  const fromTeamId = draft.sides[0].picksOut.includes(chosen.id) ? draft.sides[0].teamId : draft.sides[1].teamId
+  actions.removeAssetFromTrade(
+    dispatch,
+    fromTeamId,
+    { type: 'pick', id: chosen.id, label: `${chosen.currentTeamName} ${templates.pickLabel(chosen)}` },
+    'chat',
+  )
+  await revalidate(dispatch, withAssetRemoved(draft, fromTeamId, 'pick', chosen.id))
 }
 
 // One-message full-trade proposal. Resolution is ALL-OR-NOTHING: if any team, player, or
@@ -388,6 +424,43 @@ async function dispatchProposal(
   await actions.validateTradeDraft(dispatch, { sides, lastValidation: null }, 'chat')
 }
 
+// Locally-computed resulting sides after one asset change (mirrors updateSide's map +
+// set-union/filter in appReducer.tsx) — lets every mutation revalidate immediately, the same
+// recipe dispatchProposal already uses for full proposals (Req 3: live validity).
+function withAssetAdded(
+  draft: TradeDraft,
+  fromTeamId: number,
+  kind: 'player' | 'pick',
+  id: number,
+): TradeDraft['sides'] {
+  return draft.sides.map((s) =>
+    s.teamId !== fromTeamId
+      ? s
+      : kind === 'player'
+        ? { ...s, playersOut: [...new Set([...s.playersOut, id])] }
+        : { ...s, picksOut: [...new Set([...s.picksOut, id])] },
+  ) as TradeDraft['sides']
+}
+
+function withAssetRemoved(
+  draft: TradeDraft,
+  fromTeamId: number,
+  kind: 'player' | 'pick',
+  id: number,
+): TradeDraft['sides'] {
+  return draft.sides.map((s) =>
+    s.teamId !== fromTeamId
+      ? s
+      : kind === 'player'
+        ? { ...s, playersOut: s.playersOut.filter((x) => x !== id) }
+        : { ...s, picksOut: s.picksOut.filter((x) => x !== id) },
+  ) as TradeDraft['sides']
+}
+
+async function revalidate(dispatch: Dispatch<AppEvent>, sides: TradeDraft['sides']): Promise<void> {
+  await actions.validateTradeDraft(dispatch, { sides, lastValidation: null }, 'chat')
+}
+
 // Every problem has exactly one plausible fix → offer the corrected sentence whole,
 // acceptable with a plain "yes". Still a clarification, never an applied guess.
 function reportOrSuggest(
@@ -459,6 +532,32 @@ async function handleEntityMention(
   const assetPhrases = phrases.filter((p): p is AssetPhrase => p.kind !== 'team')
 
   if (tradeContextActive(state)) {
+    // Req 1: a single, cleanly-resolved bare player name is ambiguous ("add to the trade" vs.
+    // "just show me their info") — ask explicitly instead of guessing or silently adding.
+    // Takes priority even over a pending trade seed: naming a different single player before
+    // finishing re-runs this same ask, replacing (not layering on) the old seed.
+    if (
+      teamPhrases.length === 0 &&
+      assetPhrases.length === 1 &&
+      assetPhrases[0].kind === 'player' &&
+      assetPhrases[0].player.status === 'found'
+    ) {
+      const player = assetPhrases[0].player.entity
+      if (state.pendingTradeSeed) dispatch({ type: 'TRADE_SEED_CLEARED' })
+      dispatch({ type: 'PLAYER_MENTIONED', player })
+      dispatch({ type: 'INTENT_CHOICE_OFFERED', choice: { player, raw: assetPhrases[0].raw } })
+      bot(
+        dispatch,
+        `Did you want to trade for/add ${player.name}, or see their info? Reply "trade" or "info".`,
+      )
+      return
+    }
+
+    if (state.pendingTradeSeed) {
+      await handleTradeSeedFollowUp(dispatch, state, state.pendingTradeSeed, teamPhrases, assetPhrases)
+      return
+    }
+
     if (teamPhrases.length > 0 && assetPhrases.length > 0) {
       bot(
         dispatch,
@@ -492,40 +591,37 @@ async function handleEntityMention(
     }
 
     if (state.tradeDraft) {
+      // Req 2: two-or-more players that all resolve cleanly and belong to NEITHER current
+      // side read as "actually, new trade" — clear and rebuild instead of just adding. If
+      // even one named player already belongs to a current side, this falls through to the
+      // ordinary per-asset add loop below (that reads as "add to the current trade").
+      const currentTeamIds = new Set(state.tradeDraft.sides.map((s) => s.teamId))
+      const playerAssetPhrases = assetPhrases.filter((a) => a.kind === 'player')
+      const cleanForeignPlayers = playerAssetPhrases
+        .map((a) => (a.kind === 'player' && a.player.status === 'found' ? a.player.entity : null))
+        .filter((p): p is Player => p !== null && !currentTeamIds.has(p.teamId))
+      if (playerAssetPhrases.length >= 2 && cleanForeignPlayers.length === playerAssetPhrases.length) {
+        actions.clearTrade(dispatch, 'chat')
+        bot(dispatch, 'Starting a new trade — the previous one is cleared.')
+        await proposeFromAssetPhrases(dispatch, state, assetPhrases, phrases)
+        return
+      }
+
       // Appending to a visible draft: per-asset, like the multi-turn add flow (each add is
       // narrated and reversible; failures clarify without blocking the other assets).
       for (const asset of assetPhrases) {
         if (asset.kind === 'pick') {
-          handleAddPick(dispatch, state, state.tradeDraft, asset.pick)
+          await handleAddPick(dispatch, state, state.tradeDraft, asset.pick)
           continue
         }
         const player = resolveOrClarify(dispatch, asset.player, 'player', (p) => p.name)
-        if (player) addPlayerToDraft(dispatch, state, state.tradeDraft, player)
+        if (player) await addPlayerToDraft(dispatch, state, state.tradeDraft, player)
       }
       return
     }
 
     // No draft yet: the named assets become the trade — all-or-nothing, teams inferred.
-    const report = newReport()
-    const { players, pickPhrases } = resolveAssetPhrases(assetPhrases, report)
-    const pair = inferTeamPair(state, [], players, players[0]?.teamId ?? null, null, report)
-    const picks = pair ? resolvePickAssets(state, pair, pickPhrases, report) : []
-    if (report.problems.length > 0 || !pair) {
-      reportOrSuggest(
-        dispatch,
-        report,
-        () => {
-          // fixes are bare names — the corrected message is just the fixed name list
-          let corrected = phrases.map((p) => p.raw).join(' and ')
-          for (const fix of report.fixes) corrected = corrected.replace(fix.raw, fix.full)
-          return corrected
-        },
-        'Nothing was applied — adjust and resend the players/picks.',
-      )
-      return
-    }
-    const { sides, summary } = buildSidesAndSummary(state, pair, players, picks)
-    await dispatchProposal(dispatch, pair, sides, summary)
+    await proposeFromAssetPhrases(dispatch, state, assetPhrases, phrases)
     return
   }
 
@@ -624,6 +720,65 @@ async function handleEntityMention(
   dispatch({ type: 'SUGGESTION_OFFERED', corrected })
 }
 
+// Builds a brand-new trade from a bare-mention asset list — same all-or-nothing, team-
+// inference logic used whether there was no draft yet (Req 1's fallthrough) or a foreign
+// pair of names just cleared one (Req 2). Shared so the resolution logic is never duplicated.
+async function proposeFromAssetPhrases(
+  dispatch: Dispatch<AppEvent>,
+  state: AppState,
+  assetPhrases: AssetPhrase[],
+  rawPhrasesForCorrection: MentionPhrase[],
+): Promise<void> {
+  const report = newReport()
+  const { players, pickPhrases } = resolveAssetPhrases(assetPhrases, report)
+  const pair = inferTeamPair(state, [], players, players[0]?.teamId ?? null, null, report)
+  const picks = pair ? resolvePickAssets(state, pair, pickPhrases, report) : []
+  if (report.problems.length > 0 || !pair) {
+    reportOrSuggest(
+      dispatch,
+      report,
+      () => {
+        // fixes are bare names — the corrected message is just the fixed name list
+        let corrected = rawPhrasesForCorrection.map((p) => p.raw).join(' and ')
+        for (const fix of report.fixes) corrected = corrected.replace(fix.raw, fix.full)
+        return corrected
+      },
+      'Nothing was applied — adjust and resend the players/picks.',
+    )
+    return
+  }
+  const { sides, summary } = buildSidesAndSummary(state, pair, players, picks)
+  await dispatchProposal(dispatch, pair, sides, summary)
+}
+
+// The next message after a trade seed narrates "who's on the other side?" — a resolvable
+// team or player completes the real two-sided trade, side A pre-seeded with the seed's team
+// and player already in playersOut.
+async function handleTradeSeedFollowUp(
+  dispatch: Dispatch<AppEvent>,
+  state: AppState,
+  seed: PendingTradeSeed,
+  teamPhrases: Extract<MentionPhrase, { kind: 'team' }>[],
+  assetPhrases: AssetPhrase[],
+): Promise<void> {
+  const report = newReport()
+  const namedTeams = resolveNamedTeams(teamPhrases.map((t) => t.team), report)
+  const { players, pickPhrases } = resolveAssetPhrases(assetPhrases, report)
+  const pair = inferTeamPair(state, namedTeams, [...players, seed.player], seed.teamId, null, report)
+  const picks = pair ? resolvePickAssets(state, pair, pickPhrases, report) : []
+  if (report.problems.length > 0 || !pair) {
+    bot(
+      dispatch,
+      report.problems.length > 0
+        ? `I couldn't tell who's on the other side: ${report.problems.join(' ')}`
+        : "Who's on the other side? Name a team or a player.",
+    )
+    return
+  }
+  const { sides, summary } = buildSidesAndSummary(state, pair, [...players, seed.player], picks)
+  await dispatchProposal(dispatch, pair, sides, summary)
+}
+
 // --- Reusable intent bodies (shared by keyworded intents and bare entity mentions) ---
 
 async function showTeamResolved(
@@ -644,6 +799,7 @@ async function showPlayerResolved(
   player: Player,
 ): Promise<void> {
   bot(dispatch, templates.playerCard(player))
+  dispatch({ type: 'PLAYER_MENTIONED', player })
   noteBuilderLeft(dispatch, state, await actions.viewPlayerOnSite(dispatch, player.name))
 }
 
@@ -670,12 +826,12 @@ async function showTradeDraft(
 }
 
 // Ownership-checked add of a resolved player into an existing draft.
-function addPlayerToDraft(
+async function addPlayerToDraft(
   dispatch: Dispatch<AppEvent>,
   state: AppState,
   draft: TradeDraft,
   player: Player,
-): void {
+): Promise<void> {
   const [teamA, teamB] = sideTeams(state, draft)
   if (player.teamId !== teamA.id && player.teamId !== teamB.id) {
     bot(
@@ -688,6 +844,8 @@ function addPlayerToDraft(
   const from = player.teamId === teamA.id ? teamA : teamB
   const to = from.id === teamA.id ? teamB : teamA
   actions.addPlayerToTrade(dispatch, player, from, to, 'chat')
+  dispatch({ type: 'PLAYER_MENTIONED', player })
+  await revalidate(dispatch, withAssetAdded(draft, from.id, 'player', player.id))
 }
 
 function findAssetInDraft(
@@ -700,6 +858,28 @@ function findAssetInDraft(
   return null
 }
 
+// Removes a resolved player already confirmed to be in the draft, then revalidates (Req 3).
+async function removePlayerFromDraft(
+  dispatch: Dispatch<AppEvent>,
+  draft: TradeDraft,
+  fromTeamId: number,
+  player: Player,
+): Promise<void> {
+  actions.removeAssetFromTrade(dispatch, fromTeamId, { type: 'player', id: player.id, label: player.name }, 'chat')
+  await revalidate(dispatch, withAssetRemoved(draft, fromTeamId, 'player', player.id))
+}
+
+// Removes the exact LastAddedAsset (used by plain "undo"/"remove that" and by corrections),
+// which may be a player or a pick.
+async function removeLastAddedAsset(
+  dispatch: Dispatch<AppEvent>,
+  draft: TradeDraft,
+  last: LastAddedAsset,
+): Promise<void> {
+  actions.removeAssetFromTrade(dispatch, last.fromTeamId, last.asset, 'chat')
+  await revalidate(dispatch, withAssetRemoved(draft, last.fromTeamId, last.asset.type, last.asset.id))
+}
+
 function pickNameLookup(state: AppState): (id: number) => string {
   return (id) => {
     const pick = state.draftPicks.find((p) => p.id === id)
@@ -707,7 +887,100 @@ function pickNameLookup(state: AppState): (id: number) => string {
   }
 }
 
+// Resolution of Req 1's "trade or info?" ask when the reply picks "trade".
+async function resolveIntentChoiceAsTrade(
+  dispatch: Dispatch<AppEvent>,
+  state: AppState,
+  player: Player,
+): Promise<void> {
+  if (state.tradeDraft) {
+    await addPlayerToDraft(dispatch, state, state.tradeDraft, player)
+    return
+  }
+  const team = state.teams.find((t) => t.id === player.teamId)
+  if (!team) {
+    bot(dispatch, `I couldn't find ${player.name}'s team.`)
+    return
+  }
+  actions.startTradeSeed(dispatch, team, player, 'chat')
+}
+
+// --- Req 4: bounded conversational memory (pronoun refs, plain undo, one-message corrections) ---
+
+const PRONOUN_WORDS = ['him', 'her', 'them']
+const DEICTIC_PLAYER_PHRASES = ['that player', 'the player']
+const UNDO_PHRASES = ['undo', 'undo that', 'remove that', 'never mind', 'never mind that']
+const CORRECTION_PREFIXES = [/^no,?\s+/i, /^actually,?\s+/i, /^wait,?\s+/i]
+
+function mentionsPronoun(text: string): boolean {
+  const norm = normalize(text)
+  const tokens = norm.split(' ')
+  return PRONOUN_WORDS.some((w) => tokens.includes(w)) || DEICTIC_PLAYER_PHRASES.some((p) => norm.includes(p))
+}
+
+function mentionsUndo(text: string): boolean {
+  return UNDO_PHRASES.includes(normalize(text))
+}
+
+// Strips a leading "no,"/"actually"/"wait," — returns null if the text doesn't start with one.
+function stripCorrectionPrefix(text: string): string | null {
+  for (const re of CORRECTION_PREFIXES) {
+    if (re.test(text)) return text.replace(re, '')
+  }
+  return null
+}
+
+// "remove him"/"add her" when the parsed player didn't resolve: falls back to the most
+// recently mentioned player instead of asking, but only inside an active trade conversation
+// and only when nothing else plausible was found (never overrides a real candidate/suggestion).
+function resolvePronounFallback(
+  state: AppState,
+  playerRes: Resolution<Player>,
+  text: string,
+): Player | null {
+  if (
+    tradeContextActive(state) &&
+    playerRes.status === 'none' &&
+    playerRes.suggestions.length === 0 &&
+    mentionsPronoun(text)
+  ) {
+    return state.lastMentionedPlayer
+  }
+  return null
+}
+
+// "no, I meant X" / "actually X": removes the most recently added player and adds the named
+// replacement in its place — scoped to the single most recent add (not older turns, not picks).
+async function applyCorrection(
+  dispatch: Dispatch<AppEvent>,
+  state: AppState,
+  draft: TradeDraft,
+  last: LastAddedAsset,
+  replacement: Player,
+): Promise<void> {
+  const [teamA, teamB] = sideTeams(state, draft)
+  if (replacement.teamId !== teamA.id && replacement.teamId !== teamB.id) {
+    bot(
+      dispatch,
+      `${replacement.name} plays for the ${replacement.teamName}, which isn't part of this trade ` +
+        `(${templates.teamLabel(teamA)} ↔ ${templates.teamLabel(teamB)}).`,
+    )
+    return
+  }
+  actions.removeAssetFromTrade(dispatch, last.fromTeamId, last.asset, 'chat')
+  const from = replacement.teamId === teamA.id ? teamA : teamB
+  const to = from.id === teamA.id ? teamB : teamA
+  actions.addPlayerToTrade(dispatch, replacement, from, to, 'chat')
+  dispatch({ type: 'PLAYER_MENTIONED', player: replacement })
+  const afterRemoval = withAssetRemoved(draft, last.fromTeamId, last.asset.type, last.asset.id)
+  const afterAdd = withAssetAdded({ ...draft, sides: afterRemoval }, from.id, 'player', replacement.id)
+  await revalidate(dispatch, afterAdd)
+  bot(dispatch, `Got it — swapped ${last.asset.label} for ${replacement.name}.`)
+}
+
 const AFFIRMATIONS = ['yes', 'yep', 'yeah', 'y', 'ok', 'okay', 'sure', 'correct', 'right']
+const INFO_WORDS = ['info', 'view', 'card', 'who', 'about']
+const TRADE_WORDS = ['trade', 'add']
 
 export async function handleUserMessage(
   text: string,
@@ -715,6 +988,25 @@ export async function handleUserMessage(
   dispatch: Dispatch<AppEvent>,
 ): Promise<void> {
   dispatch({ type: 'USER_MESSAGE', text })
+
+  // Req 1's "trade or info?" ask is consumed by exactly one reply — same "any other reply
+  // discards it" convention as pendingSuggestion below.
+  if (state.pendingIntentChoice) {
+    const choice = state.pendingIntentChoice
+    dispatch({ type: 'INTENT_CHOICE_CLEARED' })
+    const reply = normalize(text)
+    if (INFO_WORDS.includes(reply)) {
+      await showPlayerResolved(dispatch, { ...state, pendingIntentChoice: null }, choice.player)
+      return
+    }
+    if (TRADE_WORDS.includes(reply) || AFFIRMATIONS.includes(reply)) {
+      await resolveIntentChoiceAsTrade(dispatch, { ...state, pendingIntentChoice: null }, choice.player)
+      return
+    }
+    await processMessage(text, { ...state, pendingIntentChoice: null }, dispatch)
+    return
+  }
+
   // An outstanding "did you mean …?" is consumed by exactly one reply: "yes" runs the
   // corrected sentence; anything else discards the offer and is processed normally.
   if (state.pendingSuggestion) {
@@ -735,6 +1027,28 @@ async function processMessage(
   dispatch: Dispatch<AppEvent>,
 ): Promise<void> {
   const gazetteer = buildGazetteer(state.players, state.teams)
+
+  // Req 4(c): "no, I meant X" / "actually X" corrects the most recently added player —
+  // detected before normal parsing since it isn't trade-verb grammar.
+  if (state.tradeDraft && state.lastAddedAsset?.asset.type === 'player') {
+    const remainder = stripCorrectionPrefix(text)
+    if (remainder !== null) {
+      const res = resolvePlayer(gazetteer, remainder)
+      if (res.status === 'found') {
+        await applyCorrection(dispatch, state, state.tradeDraft, state.lastAddedAsset, res.entity)
+        return
+      }
+    }
+  }
+
+  // Req 4(b): a bare "undo"/"remove that"/"never mind" that has no trade verb of its own —
+  // "remove him"/"remove that player" still go through the remove_asset case below, since
+  // they carry the "remove" keyword nlu.ts already recognizes.
+  if (state.tradeDraft && state.lastAddedAsset && mentionsUndo(text)) {
+    await removeLastAddedAsset(dispatch, state.tradeDraft, state.lastAddedAsset)
+    return
+  }
+
   const parsed = parseMessage(text, gazetteer)
 
   switch (parsed.intent) {
@@ -826,18 +1140,41 @@ async function processMessage(
       const draft = requireDraft(dispatch, state)
       if (!draft) return
       if (parsed.pick) {
-        handleAddPick(dispatch, state, draft, parsed.pick)
+        await handleAddPick(dispatch, state, draft, parsed.pick)
         return
       }
-      const player = resolveOrClarify(dispatch, parsed.player, 'player', (p) => p.name)
+      const pronoun = resolvePronounFallback(state, parsed.player, text)
+      const player = pronoun ?? resolveOrClarify(dispatch, parsed.player, 'player', (p) => p.name)
       if (!player) return
-      addPlayerToDraft(dispatch, state, draft, player)
+      await addPlayerToDraft(dispatch, state, draft, player)
       return
     }
 
     case 'remove_asset': {
       const draft = requireDraft(dispatch, state)
       if (!draft) return
+      if (parsed.pick) {
+        await handleRemovePick(dispatch, state, draft, parsed.pick)
+        return
+      }
+      // Req 4(a)/(b): "remove him"/"remove that player" fall back to the last-mentioned
+      // player; a plain "remove that" (no name at all) falls back to the last added asset.
+      if (parsed.player.status === 'none' && parsed.player.suggestions.length === 0) {
+        const pronoun = resolvePronounFallback(state, parsed.player, text)
+        if (pronoun) {
+          const location = findAssetInDraft(draft, pronoun.id)
+          if (!location) {
+            bot(dispatch, `${pronoun.name} isn't in the current trade.`)
+            return
+          }
+          await removePlayerFromDraft(dispatch, draft, location.fromTeamId, pronoun)
+          return
+        }
+        if (mentionsUndo(text) && state.lastAddedAsset) {
+          await removeLastAddedAsset(dispatch, draft, state.lastAddedAsset)
+          return
+        }
+      }
       const player = resolveOrClarify(dispatch, parsed.player, 'player', (p) => p.name)
       if (!player) return
       const location = findAssetInDraft(draft, player.id)
@@ -845,12 +1182,7 @@ async function processMessage(
         bot(dispatch, `${player.name} isn't in the current trade.`)
         return
       }
-      actions.removeAssetFromTrade(
-        dispatch,
-        location.fromTeamId,
-        { type: 'player', id: player.id, label: player.name },
-        'chat',
-      )
+      await removePlayerFromDraft(dispatch, draft, location.fromTeamId, player)
       return
     }
 
