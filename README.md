@@ -4,7 +4,8 @@ A chatbot that operates the **real** [bball-gm.com](https://bball-gm.com) NBA tr
 actual site renders in the page; a chat sidebar drives it — describe a whole trade in one
 sentence and watch the site's own trade builder fill itself in, validate it against the real CBA
 engine, sign free agents, commit trades — and everything you do on the site itself gets narrated
-back into the chat feed. Full architecture and decisions: [`plan/notes.md`](./plan/notes.md).
+back into the chat feed. Full architecture and decisions: [`plan/notes.md`](./plan/notes.md) (the
+unified, approved plan is [`docs/ai-plan.md`](./docs/ai-plan.md)).
 
 ```
 you:  jordan poole                → his player card pops up on the real site
@@ -78,3 +79,15 @@ npm run test:e2e   # opt-in Playwright e2e: real browser, real site — the only
 Live at [gambit-onboarding-task.vercel.app/app/](https://gambit-onboarding-task.vercel.app/app/) —
 the chat UI; the site it drives is proxied at the same origin's root
 ([gambit-onboarding-task.vercel.app/](https://gambit-onboarding-task.vercel.app/)).
+
+## Docs
+| Doc | Purpose |
+|---|---|
+| [`docs/human-plan.md`](./docs/human-plan.md) | Goal, scope, UX principles — written before heavy AI execution |
+| [`docs/ai-plan.md`](./docs/ai-plan.md) | The approved implementation plan (stack, files, risks, test approach) |
+| [`docs/end-of-session.md`](./docs/end-of-session.md) | Handoff snapshot of the working session |
+| [`docs/qa-plan.md`](./docs/qa-plan.md) | Automated test strategy + a manual/browser-agent verification checklist |
+
+`plan/` holds the living, dated implementation log (`notes.md`, `PIVOT_STEERING_PLAN.md`,
+`TESTS.md`, `END_OF_SESSION.md`) that the `docs/` files above were unified/copied from — kept for
+the full day-by-day discovery trail.
