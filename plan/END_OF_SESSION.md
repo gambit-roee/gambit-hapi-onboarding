@@ -1,4 +1,4 @@
-# End of session — 2026-07-16 (consolidated: the conversational real-site pivot SHIPPED)
+# End of session — 2026-07-17 (consolidated: the conversational real-site pivot SHIPPED, incl. round 2)
 
 ## Goal of this session
 Pivot the chatbot from "chat next to the site" to **the chat operating the REAL bball-gm.com
@@ -25,11 +25,22 @@ Steering plan: `plan/PIVOT_STEERING_PLAN.md` (all phases ✅). Architecture doc 
    the trade, teams inferred by ownership); clear/commit exits the context, after which a bare
    "jordan poole" is a view request again. Outside the context, bare multi-names or two team
    names only OFFER the action via the did-you-mean flow.
+5. **Trade context round 2 (2026-07-17)** — closed four gaps from the follow-up above:
+   a bare player name in trade context now ASKS "trade or info?" instead of guessing or
+   silently adding (seeds side A and drives the site to select it while waiting for the
+   answer); naming two players foreign to the current draft clears and rebuilds instead of
+   just adding to it; every add/remove — including picks, previously unwired for removal —
+   re-validates immediately instead of going stale; `lastMentionedPlayer`/`lastAddedAsset`
+   enable pronoun refs ("remove him"), plain undo, and one-message corrections ("no, I meant
+   X") — all falling back to an explicit ask rather than guessing when ambiguous.
 
-State of proof: **151 offline tests** (`npm test`, deterministic, incl. driver tests against a
-jsdom FakeSite implementing the recorded site contract) + **2 opt-in Playwright e2e specs**
-(`oneShotTrade`, `viewSync` — the ONLY automated proof of the real-DOM layer) all passing
-2026-07-16. Boundary documented in `plan/TESTS.md`.
+State of proof: **175 offline tests** (`npm test`, deterministic, incl. driver tests against a
+jsdom FakeSite implementing the recorded site contract, and `tests/chat/tradeFluency.test.ts` —
+a harness threading the real reducer across multi-turn conversations with a mocked
+`/trades/validate` salary rule, proving displayed validation always matches what was actually
+sent to the site) + **2 opt-in Playwright e2e specs** (`oneShotTrade`, `viewSync` — the ONLY
+automated proof of the real-DOM layer) all passing 2026-07-17. Boundary documented in
+`plan/TESTS.md`.
 
 ## Key decisions (user-approved)
 - Target GUI = the REAL site's builder via same-origin DOM automation — supersedes the old
@@ -70,9 +81,15 @@ jsdom FakeSite implementing the recorded site contract) + **2 opt-in Playwright 
 - Bridge never writes over schema-invalid stored values. Live/e2e never in default `npm test`.
 
 ## Not done / next
-- Vercel deploy + README demo link (`vercel.json` ready).
 - Phase B adversarial deep-test pass per `plan/TESTS.md` (much is covered incidentally now).
-- Branch `feature/trade-chatbot` not pushed; no PR yet (~25 commits).
+- Branch `feature/trade-chatbot` not pushed; no PR yet (~30 commits).
+
+## Deployed (2026-07-18)
+Live on Vercel (project `brachar-1397s-projects/gambit-onboarding-task`): chat app at
+`/app/`, real site proxied at root — see README Demo section. Gotcha hit and fixed: a stale
+top-level `dist/index.html` from before the `/app` + `outDir:'dist/app'` pivot was shadowing
+the root rewrite (Vercel's static files win over `vercel.json` rewrites) — always `rm -rf dist`
+before a deploy build if `outDir` nests under `dist/`.
 
 ## Commands
 `npm run dev` → http://localhost:5173/app/ (or next free port; root serves the proxied site) ·

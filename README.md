@@ -75,4 +75,6 @@ npm run test:e2e   # opt-in Playwright e2e: real browser, real site — the only
 ```
 
 ## Demo
-_TBD — link will be added once deployed to Vercel._
+Live at [gambit-onboarding-task.vercel.app/app/](https://gambit-onboarding-task.vercel.app/app/) —
+the chat UI; the site it drives is proxied at the same origin's root
+([gambit-onboarding-task.vercel.app/](https://gambit-onboarding-task.vercel.app/)).
