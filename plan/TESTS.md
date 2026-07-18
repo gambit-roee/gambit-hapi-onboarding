@@ -37,3 +37,20 @@ Every one of these must have at least one passing test before testing is conside
 Vitest (matches Vite) + React Testing Library for components + MSW to mock the bball-gm.com API so the
 default suite is deterministic and doesn't depend on the live network. A separate, opt-in "live" suite
 against the real API can be added if useful, but should never be part of the default test run.
+
+## DOM-automation layer (siteDriver) — the honest verification boundary (2026-07-16)
+The one-shot pivot added a layer that jsdom fundamentally CANNOT verify: whether the REAL site's
+trade builder responds to the driver's synthetic clicks. The suites split as follows:
+
+- `npm test` (default, offline, deterministic) — includes `tests/services/siteDriver.test.ts`,
+  which runs the driver against `tests/helpers/fakeSite.ts`: a jsdom stand-in implementing the
+  interaction contract recorded in `plan/notes.md` (landing buttons → slot dropdown → row toggles
+  → Keep Trade). This proves sequencing, per-step verification, latest-wins queueing, and
+  fail-loud cleanup — it does NOT prove the real site obeys the contract.
+- `npm run test:live` (opt-in, jsdom + real API) — real network + real localStorage schemas; the
+  commit leg exercises the localStorage FALLBACK path (jsdom has no iframe to drive).
+- `npm run test:e2e` (opt-in, Playwright, real browser) — the ONLY automated proof of the real
+  contract: types a full trade sentence into the app, asserts the real builder fills itself in,
+  the site validates, and (when the CBA engine approves) the confirm card commits via the site's
+  own "Keep Trade" with no reload and no fallback notice. Never part of `npm test` or CI defaults.
+  Anchors drift when the site redeploys → fix them in `siteDriver.ts`'s `ANCHOR` block.

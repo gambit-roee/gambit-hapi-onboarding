@@ -1,5 +1,172 @@
 # Trade Machine Chatbot — Action Plan
 
+> **2026-07-16 (later):** a follow-on pivot was approved — one NL sentence fills the REAL site's
+> trade builder via same-origin DOM automation. Execution plan + user-approved decisions live in
+> `plan/PIVOT_STEERING_PLAN.md`; its Phase 0 spike findings will be recorded here in a dated
+> section. Note: the "DOM puppeteering rejected" line below is superseded (it predated the
+> same-origin proxy; a fresh bundle spike showed the builder is drivable — see the steering plan).
+
+## 2026-07-16 One-shot NL → real-builder pivot: IMPLEMENTED (all phases; e2e passing)
+
+The full steering plan (`plan/PIVOT_STEERING_PLAN.md`) is implemented and verified end-to-end in a
+real browser: one sentence ("trade X to the Lakers for Y") → `propose_trade` parse → atomic
+`TRADE_PROPOSED` draft + auto-validate → `useSiteBuilderSync` replays the draft into the REAL
+site's trade builder (iframe DOM clicks) → confirm card → native "Keep Trade" commit, no reload.
+
+Architecture landed:
+- `src/chat/nlu.ts` — `tryParsePropose` grammar (P1 `<team> trades X to <team> for Y`, P2 team
+  inferred, P3 both inferred); relaxed `detectPick` (fires on "a 2027 first" without "pick").
+- `src/chat/controller.ts` — `handleProposeTrade`: ALL-OR-NOTHING resolution (any failing phrase →
+  one combined clarification, nothing dispatched), fact-based routing (asset joins its real
+  owner's side), teams = named ∪ owners and must equal exactly 2, free agents refused; then
+  auto-`validateTradeDraft`.
+- `src/services/siteDriver.ts` — the projection driver: pure `draftToPlan` (players by exact name;
+  picks by `"<year> Rd<round> — <Own|origin>"` label), `applyPlanToBuilder` = reset (in-place
+  navigation to `/`) + replay with per-step `waitFor` verification, `commitViaSiteButton`,
+  latest-wins `syncBuilder` queue, `DriverError{step}` fail-loud + one cleanup reset. Text anchors
+  centralized in one `ANCHOR` block.
+- `src/state/useSiteBuilderSync.ts` — state subscriber (NOT per-action wiring) watching
+  `tradeDraft.sides`, 250ms debounce; `siteSync: synced|syncing|failed` in app state; failures
+  append a visible error line, never roll back chat state. Last-writer-wins over manual builder
+  clicks (documented non-goal: no read-back of the site's in-memory draft).
+- Commit (`actionLayer.confirmPendingCommit`, now async): stale-draft guard unchanged → replay →
+  click the site's own "Keep Trade" → `siteBridge.acknowledgeExternalWrite()` re-baselines the
+  poller (also fixed a latent bug: `writeKey` refreshed the raw snapshot but not the subscriber's
+  diff baseline, so a later genuine change would have re-narrated our own write) → NO reload.
+  On `DriverError`: falls back to the schema-validated `applyTradeToSite` + reload, narrated.
+
+Hard-won real-DOM facts (from making the Playwright e2e pass — update `ANCHOR` if the site ships
+new markup):
+- The reset navigation swaps the iframe document mid-step; a click found on the OLD document
+  silently does nothing. Fix: `clickUntil` (click → verify effect → re-find + re-click).
+- The per-panel "Click players to add to trade" hint DISAPPEARS once that panel has assets — do
+  not anchor panels on it. Panel anchor = minimal element containing `"Total: $"` (case-sensitive;
+  "New total: $…" must not match), expanded to the largest ancestor with exactly one such marker.
+- "TRADING OUT" is CSS uppercase; the text is "Trading Out".
+
+Verification: 114 offline tests (incl. driver tests against a jsdom FakeSite that mimics the
+recorded interaction contract) + `npm run test:e2e` (opt-in Playwright, real browser + real site
+through the dev proxy) — passing 2026-07-16. jsdom can NOT verify the real DOM contract; only the
+e2e can (see TESTS.md).
+
+### Same-day follow-up 1: view sync — read queries drive the site's GUI
+User feedback: "show a player/team doesn't show on the GUI." Added `siteDriver` view navigation
+(spike-verified, read-only): header nav = plain `<a href>` links (SPA nav by clicking, page
+components mount fresh); `/teams` cards are clickable divs that EXPAND IN PLACE showing the
+roster; `/players` has a live `input[placeholder="Search players..."]` (drive via the native
+value setter + `input` event), clickable `<tr>` rows opening a player-card popup, and a
+"Free Agents" filter button; `/salary-cap` is static.
+- New driver fns (`showTeamsOnSite`/`showTeamOnSite`/`showPlayersOnSite`/`showPlayerOnSite`/
+  `showSalaryCapOnSite`) run through the same serialized chain as replays (`enqueueSiteTask` —
+  ordered, never superseded). `hasSiteWindow()` gates the action layer: silent no-op without a
+  frame (tests/boot), loud error line on a real drive failure.
+- Controller: every read intent projects (`show_trade` re-projects the draft into the builder);
+  a mid-draft view navigation appends a note — the builder rebuilds on the next trade action
+  (idempotent full replays make the stale-marker window safe; decided with user).
+- `awaitSiteReady()` (default 20s, `driverTiming.readyTimeoutMs`): the FIRST iframe load pulls
+  the whole ~3MB bundle through the proxy and can exceed the 8s step budget — every drive now
+  waits for the header nav to exist before operating. (Found via a failing e2e, not offline tests.)
+
+### Same-day follow-up 3: conversational trade context (bare names follow the conversation)
+User flow: "trade" opens the trade machine; then "poole and jokic" means trade assets; outside
+a trade, a bare "jordan poole" means "show me this player".
+- **Context rule**: trade context = `state.chatFocus === 'trade' || tradeDraft !== null`.
+  Entered by bare "trade" (`TRADE_MACHINE_OPENED`, narrated once) or any draft; exited by
+  clear/commit (reducer resets `chatFocus`). Views do NOT exit it; "who is X" works anywhere.
+- **open_trade token rule** (nlu): inside the trade block, fires iff EVERY token is in
+  `OPEN_TRADE_FILLER` (trade/trades/trading/machine/the/a/an/open/new/up/window/builder/please)
+  — so "trade", "trade machine", "new trade" open it, while show/clear/commit/start/proposals
+  keep their intents.
+- **entity_mention** (nlu, final fallback before `unknown`): message splits on and/commas into
+  short phrases (players/teams ≤3 tokens; pick phrases ≤6; fuzzy-only phrases count only at
+  ≤2 tokens; any longer non-pick phrase → whole message stays unknown). The CONTROLLER gives
+  it meaning: no context → single name views (near-miss → "did you mean → yes"), two teams →
+  offer "start a trade…", several players/picks → offer the canonical "trade A for B" sentence
+  (rendered from ownership-routed resolved sides — never applied directly); trade context →
+  two teams start the trade, assets propose atomically (no draft) or add per-asset (draft, same
+  semantics as the multi-turn add flow).
+- The propose-trade resolution pipeline was extracted into a shared core (`ResolutionReport`,
+  `resolveNamedTeams`/`resolveAssetPhrases`/`inferTeamPair`/`resolvePickAssets`/
+  `buildSidesAndSummary`/`dispatchProposal`/`reportOrSuggest`) used by both paths.
+
+### Same-day follow-up 2: intuitive names — combined "did you mean", accepted with "yes"
+User feedback: "trade poole for george" must work. Token (first/last-name) matching already
+resolved unique partial names; NEW: when a proposal fails and EVERY failing phrase has exactly
+one candidate, the chat asks ONE question with the fully-corrected sentence and stores it as
+`state.pendingSuggestion`; replying yes/yep/ok runs the corrected sentence (still clarification-
+acceptance — commits keep the confirmation card). Any other reply discards it. Ambiguous names
+(several candidates) keep the list-and-ask behavior, never a yes-flow.
+
+## 2026-07-16 Phase 0 spike: the real builder IS drivable with synthetic events (verified headless)
+
+Method: Playwright (headless Chromium) against the dev proxy, but **all interactions dispatched via
+`page.evaluate` with plain untrusted JS** — the exact privilege level our parent-frame `siteDriver`
+has. Playwright was only the harness/observer. Verified end-to-end: teams → players → auto-validate
+("TRADE VALID") → "Keep Trade" → localStorage write + live re-render, **no reload**.
+
+Findings (all verified, bundle `index-f37uXJQJ.js`):
+1. **No Radix in the trade-builder flow at all** — the "DOM puppeteering rejected" concern is void.
+   Everything is plain `<button>` elements and plain `.click()` works everywhere.
+2. **Team selection, two entry points:** on the landing state, each team in the standings columns is
+   a button (text like `2BOSBoston Celtics56-26` — match: contains abbrev + trailing `\d+-\d+`).
+   Once a slot is filled, empty slots render a custom dropdown: trigger button with text
+   `Select team…` inside a `div.relative`; clicking it appends a `div.absolute` menu (plus a
+   `div.fixed.inset-0` backdrop) containing one button per team — click to select.
+3. **Roster rows are buttons.** Leaf element with exact text = player name; closest `button`
+   ancestor is the toggle. Clicking toggles the player in/out (checkbox + a chip in the panel's
+   "TRADING OUT" strip). Pick rows: same, text format `"<year> Rd<round> — <origin>"` where origin
+   is `Own` or a team nickname (e.g. `2028 Rd1 — 76ers`, `2031 Rd1 — Own`), with condition badges
+   (Swap / Top-8 protected / Frozen (Stepien rule)) as siblings.
+4. **Auto-validation:** banner text `TRADE VALID` / `Trade Invalid` (regex `/Trade Valid|Trade
+   Invalid/i` on body text works); action row shows `Add Team / Share / Recap / Keep Trade`.
+5. **"Keep Trade" commit:** immediate — NO confirmation dialog on the site. Writes
+   `committed-trades:v1` (verified: `{"playerTeam":{"17297":14,"17342":2},"pickTeam":{}}`) and
+   re-renders live: rosters swap, totals update, trade selection clears, teams stay selected, a
+   `RESET MOVES` button appears in the header. **No reload needed.**
+6. **Reset affordances:** an `✕` button beside each selected team header (clears the slot);
+   `RESET MOVES` (header) clears all committed moves. Driver reset strategy: click each slot's `✕`
+   (falls back to iframe reload if anchors drift).
+7. Useful waitFor anchors: `Select team…` trigger; per-panel hint `Click players to add to trade`;
+   player-name leaf nodes; the verdict banner; TRADING OUT chips.
+
+Consequence for the steering plan (`plan/PIVOT_STEERING_PLAN.md`): Phase 3's driver needs no
+pointer-event sequences or keyboard fallbacks — plain `.click()` + text anchors + waitFor. The
+kill-switch is NOT needed. Phase 5's native commit is confirmed viable (and dialog-free).
+
+## 2026-07-16 Pivot: chat + the REAL site (supersedes the replica-UI presentation layer)
+
+The user's requirement: the chat must operate the actual bball-gm.com website with visible
+changes — not a replica of it. Frontend spike findings (site bundle, verified live):
+- The site's user-visible mutations are **client-side only**, in localStorage under versioned keys:
+  `nba-trade-machine:committed-trades:v1` (`{ playerTeam: {playerId→teamId}, pickTeam: {pickId→teamId} }`),
+  `nba-trade-machine:signed-fas:v2` (`[{ playerId, playerName, originalTeamId, signingTeamId,
+  salary, contractYears, contractType }]`), `nba-trade-machine:salary-overrides:v1`.
+- The site reads these keys **only at boot**; no `storage` listener, no postMessage API, no URL
+  state. It is iframe-able (no X-Frame-Options/CSP). SPA routes: `/`, `/teams`, `/players`,
+  `/salary-cap` (wouter). Built on Radix UI (relevant: DOM puppeteering was evaluated and
+  rejected — unknown/minified DOM, untestable offline).
+
+Resulting architecture (approved after trade-off discussion):
+- **Same-origin proxy**: the real site is served at our origin root (Vite dev proxy locally,
+  `vercel.json` rewrites in prod — still zero backend code); our app lives at `/app/`.
+- **Iframe + chat sidebar**: `SiteFrame` renders the site; chat writes commits/signings using the
+  site's own localStorage schemas (validate-first, fail-loud on mismatch — `siteBridge.ts`) and
+  reloads the iframe; a poller diffs localStorage to narrate actions done in the site's UI.
+- **TradeTray**: parent-side overlay showing the live draft (drafts don't exist on the site until
+  committed). Zero dependence on the site's DOM.
+- **Effective league view**: chat state keeps `basePlayers` (raw API) and `players` (base + site
+  localStorage overlay) so chat answers always agree with what the site displays.
+- New intent `commit_trade`, gated by the confirmation card and by a passing `/trades/validate`.
+- The replica components (Roster/TradeBuilder/SalaryCapView) were removed (git history keeps them).
+- **Upgrade path**: if the site team ships a `storage`-event listener or postMessage API (a
+  ~5-line change on their side — worth requesting), the bridge drops the reload and becomes
+  fully live-native. Schemas are reverse-engineered; an official frontend spec would firm them up.
+
+Everything below this section is the original plan; its API reference, NLU/guardrail/narration
+architecture, and decisions #1–#10 remain in force. Only the presentation layer changed.
+
+---
+
 ## API Reference (verified live, 2026-07-15)
 - Basketball GM style NBA trade machine. Public REST API, no auth needed for GET.
 - Base URL: `https://bball-gm.com/api`

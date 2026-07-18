@@ -1,0 +1,268 @@
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  background: #f4f5f7;
+  color: #1a1d21;
+}
+
+.layout {
+  display: flex;
+  height: 100vh;
+}
+
+/* The real bball-gm.com, full-bleed */
+.site-area {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+}
+
+.site-frame {
+  width: 100%;
+  height: 100%;
+  border: none;
+  display: block;
+}
+
+.muted {
+  color: #6b7280;
+  font-size: 13px;
+}
+
+button,
+input {
+  font: inherit;
+  padding: 6px 10px;
+  border: 1px solid #cbd0d6;
+  border-radius: 6px;
+  background: #fff;
+}
+
+button {
+  cursor: pointer;
+}
+
+button:hover:not(:disabled) {
+  background: #f0f1f3;
+}
+
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* Live draft tray floated over the site (parent-side overlay, none of the site's DOM) */
+.trade-tray {
+  position: absolute;
+  left: 16px;
+  bottom: 16px;
+  max-width: min(560px, calc(100% - 32px));
+  background: rgba(17, 24, 39, 0.94);
+  color: #f9fafb;
+  border-radius: 10px;
+  padding: 12px 14px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  font-size: 13px;
+}
+
+.tray-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+
+.tray-badge {
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #374151;
+}
+
+.tray-badge.ok {
+  background: #065f46;
+}
+
+.tray-badge.bad {
+  background: #7f1d1d;
+}
+
+.tray-sides {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+}
+
+.tray-side h4 {
+  margin: 0 0 4px;
+  font-size: 12px;
+}
+
+.tray-side ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.tray-side li {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 2px 0;
+}
+
+.tray-side .muted {
+  color: #9ca3af;
+  font-size: 12px;
+}
+
+/* Chat widget: right-hand column */
+.chat-widget {
+  width: 384px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  background: #fff;
+  border-left: 1px solid #e0e2e6;
+}
+
+.chat-header {
+  padding: 12px 16px;
+  font-weight: 600;
+  font-size: 14px;
+  background: #111827;
+  color: #fff;
+}
+
+.chat-feed {
+  flex: 1;
+  overflow-y: auto;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.msg {
+  max-width: 92%;
+  padding: 8px 10px;
+  border-radius: 8px;
+  font-size: 13px;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+}
+
+.msg-user {
+  align-self: flex-end;
+  background: #2563eb;
+  color: #fff;
+}
+
+.msg-bot {
+  align-self: flex-start;
+  background: #f0f1f3;
+}
+
+.msg-event {
+  align-self: center;
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  color: #78350f;
+  font-size: 12px;
+}
+
+.msg-error {
+  align-self: flex-start;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  color: #7f1d1d;
+}
+
+.msg details {
+  margin-top: 6px;
+}
+
+.msg pre {
+  margin: 4px 0 0;
+  font-size: 11px;
+  overflow-x: auto;
+}
+
+.pending-card {
+  align-self: stretch;
+  border: 2px solid #2563eb;
+  border-radius: 8px;
+  padding: 10px 12px;
+  font-size: 13px;
+  background: #eff6ff;
+}
+
+.pending-card p {
+  margin: 6px 0;
+}
+
+.pending-card-buttons {
+  display: flex;
+  gap: 8px;
+}
+
+.pending-card .confirm {
+  background: #2563eb;
+  color: #fff;
+  border-color: #2563eb;
+}
+
+.pending-card .confirm:hover {
+  background: #1d4ed8;
+}
+
+.chat-input {
+  display: flex;
+  gap: 8px;
+  padding: 12px;
+  border-top: 1px solid #e0e2e6;
+}
+
+.chat-input input {
+  flex: 1;
+  min-width: 0;
+}
+
+.center-note {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  align-items: center;
+  justify-content: center;
+  min-height: 60vh;
+  font-size: 15px;
+  color: #6b7280;
+}
+
+.center-note.error {
+  color: #b91c1c;
+}
+
+@media (max-width: 900px) {
+  .layout {
+    flex-direction: column;
+  }
+
+  .chat-widget {
+    width: 100%;
+    height: 45vh;
+    border-left: none;
+    border-top: 1px solid #e0e2e6;
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "outputDirectory": "dist",
+  "rewrites": [
+    { "source": "/api/:path*", "destination": "https://bball-gm.com/api/:path*" },
+    { "source": "/assets/:path*", "destination": "https://bball-gm.com/assets/:path*" },
+    { "source": "/images/:path*", "destination": "https://bball-gm.com/images/:path*" },
+    { "source": "/favicon.svg", "destination": "https://bball-gm.com/favicon.svg" },
+    { "source": "/", "destination": "https://bball-gm.com/" },
+    { "source": "/teams", "destination": "https://bball-gm.com/teams" },
+    { "source": "/players", "destination": "https://bball-gm.com/players" },
+    { "source": "/salary-cap", "destination": "https://bball-gm.com/salary-cap" }
+  ]
+}
